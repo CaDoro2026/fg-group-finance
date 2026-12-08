@@ -56,6 +56,11 @@ th{background:#f5f7fa;color:#65758b}
 .error{background:#fdecec;color:#a83232}
 .success{background:#e8f6ee;color:#216d48}
 .muted{color:#788598;font-size:13px}
+.main-cash{background:linear-gradient(135deg,#14243b,#263d59);color:white;border-color:var(--gold)}
+.main-cash h3{color:#dfbf7c;margin:0 0 12px}
+.cash-balance-link{display:inline-block;color:inherit;font-size:clamp(26px,5vw,42px);font-weight:bold}
+.cash-balance-link.red{color:#ff9999}
+#cash-breakdown{scroll-margin-top:16px}
 .project-link{background:transparent;color:var(--navy);font-weight:bold;text-decoration:underline;padding:4px}
 hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 @media(max-width:950px){
@@ -375,6 +380,7 @@ reports:'Отчёты Excel'
 function showPage(page){
 currentPage=page;
 editingOperation=null;
+editingTransfer=null;
 el('message').innerHTML='';
 document.querySelectorAll('[data-page]')
 .forEach(b=>b.classList.toggle(
@@ -419,12 +425,12 @@ ${money(value)}
 </div></div>`;
 }
 
-function summaryCards(s){
+function summaryCards(s,{dashboard=false}={}){
 return `<div class="cards">
-${metric('Поступления',s.received,'green')}
+${metric(dashboard?'Поступления по объектам':'Поступления',s.received,'green')}
 ${metric('Общая стоимость расходов',s.cost)}
 ${metric('Фактически оплачено',s.paid)}
-${metric('Остаток денег',s.balance,
+${dashboard?'':metric('Остаток денег',s.balance,
 s.balance<0?'red':'green')}
 ${metric('Стоимость клиенту',s.client)}
 ${metric('Расчётная прибыль',s.profit)}
@@ -437,8 +443,15 @@ ${metric('Выполненные расходы',s.completed,'green')}
 
 function renderDashboard(){
 const s=summary(operations);
+const {total}=companyCash(s);
 el('content').innerHTML=`
-${summaryCards(s)}
+<section class="panel main-cash">
+<h3>Главная касса FNG Group</h3>
+<a class="cash-balance-link ${total<0?'red':''}"
+href="#cash-breakdown" onclick="openCashBreakdown(event)"
+aria-label="Расшифровка остатка кассы ${money(total)}">${money(total)}</a>
+</section>
+${summaryCards(s,{dashboard:true})}
 <div class="panel">
 <h3>Сводка по объектам</h3>
 ${projectTable()}
@@ -1944,20 +1957,62 @@ onclick="deleteOperation(${Number(o.id)})">
 
 operationType();
 }
+function companyCash(s){
+const opening=sum(accounts,'opening_balance');
+return {opening,total:round(opening+s.received-s.paid)};
+}
+
+function openCashBreakdown(event){
+event.preventDefault();
+showPage('cash');
+const section=el('cash-breakdown');
+section.focus({preventScroll:true});
+section.scrollIntoView({block:'start'});
+}
+
+function cashBreakdown(s){
+const {opening,total}=companyCash(s);
+const rows=operations.filter(o=>
+(o.operation_type==='income'||o.operation_type==='expense')&&
+n(o.paid_amount)!==0
+).sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
+const openingRows=accounts.filter(a=>n(a.opening_balance)!==0);
+return `
+<section class="panel" id="cash-breakdown" tabindex="-1">
+<h3>Расшифровка остатка кассы FNG Group</h3>
+<p>Начальный остаток ${money(opening)} + поступления ${money(s.received)} −
+фактические оплаты ${money(s.paid)} =
+<strong class="${total<0?'red':'green'}">${money(total)}</strong></p>
+<p class="muted">Переводы между кассами компании не меняют общий остаток.</p>
+${openingRows.length?`<details>
+<summary>Начальные остатки по кассам</summary>
+<ul>${openingRows.map(a=>`<li>${esc(a.name)} — ${money(a.opening_balance)}</li>`).join('')}</ul>
+</details>`:''}
+<div class="table-wrap">
+<table>
+<thead><tr><th>Дата</th><th>Объект</th><th>Операция</th><th>Описание</th><th>Движение денег</th></tr></thead>
+<tbody>
+${rows.map(o=>{
+const income=o.operation_type==='income';
+const amount=income?n(o.paid_amount):-n(o.paid_amount);
+return `<tr>
+<td>${esc(o.operation_date)}</td>
+<td>${esc(projectName(o.project_id))}</td>
+<td>${income?'Поступление':'Оплата расхода'}</td>
+<td>${esc(o.description)}</td>
+<td class="${amount<0?'red':'green'}">${amount>0?'+':''}${money(amount)}</td>
+</tr>`;
+}).join('')||'<tr><td colspan="5">Поступлений и оплат пока нет</td></tr>'}
+</tbody>
+</table>
+</div>
+</section>`;
+}
+
 function renderCash(){
 const s=summary(operations);
-
-const opening=sum(accounts,'opening_balance');
-const total=round(opening+s.received-s.paid);
-
 el('content').innerHTML=`
-
-<div class="cards">
-${metric('Общая касса',total,total<0?'red':'green')}
-${metric('Начальный остаток',opening)}
-${metric('Все поступления',s.received,'green')}
-${metric('Фактические расходы',s.paid,'red')}
-</div>
+${cashBreakdown(s)}
 
 <div class="panel">
 <h3>Движение денег по объектам</h3>
@@ -2091,12 +2146,61 @@ ${esc(a.name)}
 `).join('');
 }
 
+let editingTransfer=null;
+
+function editTransfer(button){
+const transfer=transfers.find(t=>same(t.id,button.dataset.transferId));
+if(!transfer) return;
+editingTransfer=transfer.id;
+renderTransfers();
+el('transferFrom').value=transfer.from_account_id;
+el('transferTo').value=transfer.to_account_id;
+el('transferAmount').value=transfer.amount;
+el('transferDate').value=transfer.transfer_date;
+el('transferMethod').value=transfer.payment_method;
+el('transferComment').value=transfer.comment??'';
+el('transferForm').scrollIntoView({block:'start'});
+el('transferFrom').focus();
+}
+
+function cancelTransferEdit(){
+editingTransfer=null;
+renderTransfers();
+}
+
+async function deleteTransfer(button){
+const transfer=transfers.find(t=>same(t.id,button.dataset.transferId));
+if(!transfer) return;
+const confirmed=confirm(
+'Удалить перевод на '+money(transfer.amount)+' из кассы «'+
+accountName(transfer.from_account_id)+'» в кассу «'+
+accountName(transfer.to_account_id)+'»?'
+);
+if(!confirmed) return;
+
+button.disabled=true;
+try{
+const {error}=await db.rpc('change_fund_transfer',{
+p_transfer_id:String(transfer.id),
+p_delete:true
+});
+if(error) throw error;
+editingTransfer=null;
+await refresh();
+notify('Перевод удалён');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
 function renderTransfers(){
 
 el('content').innerHTML=`
 
-<div class="panel">
-<h3>Перевод между кассами</h3>
+<div class="panel" id="transferForm">
+<h3>${editingTransfer===null?'Перевод между кассами':'Редактирование перевода'}</h3>
 
 <div class="formgrid">
 
@@ -2145,8 +2249,9 @@ type="date" value="${today()}">
 <div class="actions">
 <button class="gold"
 onclick="saveTransfer(this)">
-Выполнить перевод
+${editingTransfer===null?'Выполнить перевод':'Сохранить изменения'}
 </button>
+${editingTransfer===null?'':'<button class="light" onclick="cancelTransferEdit()">Отмена</button>'}
 </div>
 
 </div>
@@ -2164,6 +2269,7 @@ onclick="saveTransfer(this)">
 <th>В кассу</th>
 <th>Сумма</th>
 <th>Комментарий</th>
+<th>Действия</th>
 </tr>
 </thead>
 
@@ -2180,10 +2286,14 @@ String(a.transfer_date)
 <td>${esc(accountName(t.to_account_id))}</td>
 <td>${money(t.amount)}</td>
 <td>${esc(t.comment)}</td>
+<td>
+<button class="light" data-transfer-id="${esc(t.id)}" onclick="editTransfer(this)">Редактировать</button>
+<button class="danger" data-transfer-id="${esc(t.id)}" onclick="deleteTransfer(this)">Удалить</button>
+</td>
 </tr>
 
 `).join('')||
-'<tr><td colspan="5">Нет переводов</td></tr>'}
+'<tr><td colspan="6">Нет переводов</td></tr>'}
 
 </tbody>
 
@@ -2201,7 +2311,7 @@ const date=val('transferDate');
 
 if(!from||!to||same(from,to)||
 !Number.isFinite(amount)||
-amount<=0||!date){
+round(amount)<=0||!date){
 
 notify(
 'Проверьте кассы, дату и сумму перевода',
@@ -2215,22 +2325,26 @@ btn.disabled=true;
 
 try{
 
-const {error}=await db.rpc(
-'make_fund_transfer',
-{
-p_from_account_id:Number(from),
-p_to_account_id:Number(to),
+const transferId=editingTransfer;
+const fields={
+p_from_account_id:from,
+p_to_account_id:to,
 p_amount:round(amount),
 p_transfer_date:date,
 p_payment_method:val('transferMethod'),
 p_comment:val('transferComment')
-}
-);
+};
+const {error}=transferId===null
+?await db.rpc('make_fund_transfer',fields)
+:await db.rpc('change_fund_transfer',{
+...fields,p_transfer_id:String(transferId),p_delete:false
+});
 
 if(error)throw error;
 
+editingTransfer=null;
 await refresh();
-notify('Перевод выполнен');
+notify(transferId===null?'Перевод выполнен':'Перевод обновлён');
 
 }catch(e){
 notify(e.message,'error');
@@ -3654,135 +3768,6 @@ title.replace(/[\\/:*?"<>|]/g,'_')+
 XLSX.writeFile(wb,fileName);
 
 }
-const originalDashboard=renderDashboard;
-
-renderDashboard=function(){
-
-originalDashboard();
-
-const s=summary(operations);
-
-const opening=sum(accounts,'opening_balance');
-
-const cash=round(
-opening+s.received-s.paid
-);
-
-const mainCash=document.createElement('div');
-
-mainCash.className='panel';
-
-mainCash.style.cssText=`
-background:linear-gradient(135deg,#14243b,#263d59);
-color:white;
-padding:25px;
-margin-bottom:20px;
-border:1px solid #c5a15b;
-`;
-
-mainCash.innerHTML=`
-
-<div style="
-color:#dfbf7c;
-font-size:16px;
-letter-spacing:2px;
-font-weight:bold;
-">
-
-ГЛАВНАЯ КАССА
-
-</div>
-
-<div style="
-font-size:42px;
-font-weight:bold;
-margin:15px 0;
-color:${cash<0?'#ff8585':'#ffffff'};
-">
-
-${money(cash)}
-
-</div>
-
-<div style="
-display:flex;
-flex-wrap:wrap;
-gap:35px;
-">
-
-<div>
-<div style="color:#b9c6d6">
-Все поступления
-</div>
-
-<div style="
-font-size:25px;
-color:#86e5a4;
-font-weight:bold;
-">
-
-${money(s.received)}
-
-</div>
-</div>
-
-<div>
-<div style="color:#b9c6d6">
-Фактические расходы
-</div>
-
-<div style="
-font-size:25px;
-color:#ff9999;
-font-weight:bold;
-">
-
-${money(s.paid)}
-
-</div>
-</div>
-
-<div>
-<div style="color:#b9c6d6">
-Начальный остаток
-</div>
-
-<div style="
-font-size:25px;
-font-weight:bold;
-">
-
-${money(opening)}
-
-</div>
-</div>
-
-</div>
-
-<p style="
-color:#b9c6d6;
-margin-top:20px;
-">
-
-Общая касса автоматически объединяет
-поступления и фактические оплаты
-по всем объектам компании.
-
-</p>
-
-<button class="gold"
-onclick="showPage('cash')">
-
-Открыть кассу
-
-</button>
-
-`;
-
-el('content').prepend(mainCash);
-
-};
-
 function printReport(clientOnly){
 
 if(loadErrors.length){
@@ -4129,55 +4114,44 @@ w.document.close();
 
 }
 
-
 async function initializeApp(){
 
-    try{
+try{
 
-        const {data,error}=await db.auth.getSession();
+const {data,error}=await db.auth.getSession();
 
-        if(error)throw error;
+if(error)throw error;
 
-        if(data.session){
+if(data.session){
 
-            await startApp();
+await startApp();
 
-        }else{
+}else{
 
-            el('login').classList.remove('hidden');
-            el('app').classList.add('hidden');
+el('login').classList.remove('hidden');
 
-        }
+el('app').classList.add('hidden');
 
-    }catch(e){
+}
+}catch(e){
 
-        el('login').classList.remove('hidden');
-        el('app').classList.add('hidden');
+el('login').classList.remove('hidden');
 
-        if(el('loginMsg')){
-            el('loginMsg').textContent=e.message;
-        }
+el('app').classList.add('hidden');
 
-    }
+if(el('loginMsg')){
+
+el('loginMsg').textContent=e.message;
+
+}
+
+}
 
 }
 
 initializeApp();
 
 </script>
-
-<script src="cash-fix.js?v=1"></script>
-
 <script src="client-report.js?v=20261208"></script>
-
-<script src="fg-cash.js?v=20261208-2"></script>
-
-<script src="wallets.js?v=20261208-3"></script>
-
-<script src="project-layout.js?v=2"></script>
-
 </body>
-
 </html>
-
-
