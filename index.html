@@ -4129,56 +4129,36 @@ w.document.close();
 
 }
 
+
 async function initializeApp(){
 
-try{
+    try{
 
-const {data,error}=await db.auth.getSession();
+        const {data,error}=await db.auth.getSession();
 
-if(error)throw error;
+        if(error)throw error;
 
-if(data.session){
+        if(data.session){
 
-await startApp();
+            await startApp();
 
-}else{
+        }else{
 
-el('login').classList.remove('hidden');
+            el('login').classList.remove('hidden');
+            el('app').classList.add('hidden');
 
-el('app').classList.add('hidden');
+        }
 
-}
-}catch(e){
+    }catch(e){
 
-el('login').classList.remove('hidden');
+        el('login').classList.remove('hidden');
+        el('app').classList.add('hidden');
 
-el('app').classList.add('hidden');
+        if(el('loginMsg')){
+            el('loginMsg').textContent=e.message;
+        }
 
-if(el('loginMsg')){
-
-el('loginMsg').textContent=e.message;
-
-}
-
-}
-
-}
-
-initializeApp();
-
-</script>
-  <script src="cash-fix.js?v=1"></script>
-
-<script src="client-report.js?v=20261208"></script>
-el('app').classList.add('hidden');
-
-if(el('loginMsg')){
-
-el('loginMsg').textContent=e.message;
-
-}
-
-}
+    }
 
 }
 
@@ -4192,6 +4172,12 @@ initializeApp();
 
 <script src="fg-cash.js?v=20261208-2"></script>
 
+<script src="wallets.js?v=20261208-3"></script>
+
+<script src="project-layout.js?v=2"></script>
+
 </body>
 
 </html>
+
+
