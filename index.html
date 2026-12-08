@@ -103,6 +103,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
 <button data-page="operations" onclick="showPage('operations')">Доходы и расходы</button>
 <button data-page="cash" onclick="showPage('cash')">Кассы и остатки</button>
+<button data-page="accountability" onclick="showPage('accountability')">Под отчёт и займы</button>
 <button data-page="transfers" onclick="showPage('transfers')">Переводы между кассами</button>
 <button data-page="budgets" onclick="showPage('budgets')">Бюджеты</button>
 <button data-page="partners" onclick="showPage('partners')">Поставщики и заказчики</button>
@@ -129,6 +130,8 @@ const db=window.supabase.createClient(
 let projects=[],categories=[],operations=[],
 accounts=[],balances=[],suppliers=[],customers=[],
 budgets=[],transfers=[],documents=[],legacyDocuments=[];
+
+let cashEntries=[];
 
 let currentPage='dashboard';
 let activeProject=null;
@@ -320,6 +323,8 @@ readTable('fund_transfers'),
 readTable('operation_documents'),
 readTable('documents')
 ]);
+cashEntries=operations.filter(o=>o.cash_role&&o.cash_role!=='advance_expense');
+operations=operations.filter(o=>!o.cash_role||o.cash_role==='advance_expense');
 const {data}=await db.auth.getUser();
 receiptAccess=data?.user?.id===
 '683748b7-a4f5-45c4-8b59-a81ddc8d2e93';
@@ -370,6 +375,7 @@ projects:'Объекты / проекты',
 operations:'Доходы и расходы',
 cash:'Кассы и остатки',
 transfers:'Переводы между кассами',
+accountability:'Под отчёт и займы',
 budgets:'Бюджеты',
 partners:'Поставщики и заказчики',
 categories:'Категории',
@@ -402,6 +408,7 @@ break;
 case 'operations':renderOperations();break;
 case 'cash':renderCash();break;
 case 'transfers':renderTransfers();break;
+case 'accountability':renderAccountability();break;
 case 'budgets':renderBudgets();break;
 case 'partners':renderPartners();break;
 case 'categories':renderCategories();break;
@@ -443,7 +450,7 @@ ${metric('Выполненные расходы',s.completed,'green')}
 
 function renderDashboard(){
 const s=summary(operations);
-const {total}=companyCash(s);
+const {total}=companyCash();
 el('content').innerHTML=`
 <section class="panel main-cash">
 <h3>Главная касса FNG Group</h3>
@@ -451,6 +458,10 @@ el('content').innerHTML=`
 href="#cash-breakdown" onclick="openCashBreakdown(event)"
 aria-label="Расшифровка остатка кассы ${money(total)}">${money(total)}</a>
 </section>
+<div class="cards">
+${metric('У сотрудников под отчётом',cashEntries.filter(o=>o.cash_role==='advance').reduce((total,o)=>total+cashSourceBalance(o),0))}
+${metric('Долг по полученным займам',cashEntries.filter(o=>o.cash_role==='loan').reduce((total,o)=>total+cashSourceBalance(o),0))}
+</div>
 ${summaryCards(s,{dashboard:true})}
 <div class="panel">
 <h3>Сводка по объектам</h3>
@@ -758,6 +769,14 @@ ${partnerOptions()}
 </datalist>
 </div>
 
+<div id="advanceSourceField">
+<label for="opAdvance">Источник оплаты расхода</label>
+<select id="opAdvance">
+<option value="">Из кассы</option>
+${cashSourceOptions('advance',true)}
+</select>
+</div>
+
 <div id="quantityField">
 <label>Количество</label>
 <input id="opQuantity" type="number"
@@ -879,6 +898,7 @@ const expense=val('opType')==='expense';
 
 [
 'fgKindField',
+'advanceSourceField',
 'fgWorkStatusField',
 'quantityField',
 'unitField',
@@ -975,6 +995,7 @@ if(expense)calculateUnits();
 const quantity=n(val('opQuantity'));
 const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
+const advance=expense?val('opAdvance'):'';
 
 const client=val('opClient')===''
 ?null:n(val('opClient'));
@@ -1091,7 +1112,11 @@ work_date:expense&&val('fgWorkStatus')==='completed'
 master_name:expense&&val('fgExpenseKind')==='work'
 ?val('opPartner'):null,
 
-client_charge_id:old?.client_charge_id??null
+client_charge_id:old?.client_charge_id??null,
+...(advance||old?.cash_source_id?{
+  cash_role:advance?'advance_expense':null,
+  cash_source_id:advance||null
+}:{})
 };
 
 btn.disabled=true;
@@ -1154,6 +1179,7 @@ el('opClientUnit').value=o.client_unit_price??'';
 el('opAmount').value=o.amount??0;
 el('opClient').value=o.client_amount??'';
 el('opPaid').value=o.paid_amount??0;
+el('opAdvance').value=o.cash_source_id??'';
 
 el('opMethod').value=o.payment_method||'Наличные';
 el('opDocNumber').value=o.document_number||'';
@@ -1957,9 +1983,120 @@ onclick="deleteOperation(${Number(o.id)})">
 
 operationType();
 }
-function companyCash(s){
+function companyCash(){
 const opening=sum(accounts,'opening_balance');
-return {opening,total:round(opening+s.received-s.paid)};
+const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'),...cashEntries]
+.filter(o=>['income','expense'].includes(o.operation_type)&&n(o.paid_amount)!==0);
+const {received,paid}=summary(rows);
+return {opening,received,paid,rows,total:round(opening+received-paid)};
+}
+
+function cashSourceBalance(source){
+return round(n(source.paid_amount)-sum(
+[...cashEntries,...operations].filter(o=>same(o.cash_source_id,source.id)),
+'paid_amount'));
+}
+
+function cashSourceOptions(role,includeClosed=false){
+return cashEntries.filter(o=>o.cash_role===role&&(includeClosed||cashSourceBalance(o)>0))
+.map(o=>`<option value="${esc(o.id)}">${esc(o.partner_name)} · ${esc(o.operation_date)} ·
+остаток ${money(cashSourceBalance(o))}</option>`).join('');
+}
+
+const cashRoleLabels={
+advance:'Выдали под отчёт',
+advance_return:'Возврат подотчётных денег',
+advance_expense:'Расход по отчёту',
+loan:'Получили в долг',
+loan_repayment:'Вернули заём'
+};
+
+function renderAccountability(){
+const sources=cashEntries.filter(o=>['advance','loan'].includes(o.cash_role));
+el('content').innerHTML=`
+<div class="panel">
+<h3>Новая операция</h3>
+<div class="formgrid">
+<div><label for="cashRole">Вид операции</label>
+<select id="cashRole" onchange="accountabilityRoleChanged()">
+<option value="advance">Выдали под отчёт</option>
+<option value="advance_return">Возврат подотчётных денег</option>
+<option value="loan">Получили в долг</option>
+<option value="loan_repayment">Вернули заём</option>
+</select></div>
+<div id="cashPersonField"><label for="cashPerson">Имя человека</label><input id="cashPerson"></div>
+<div id="cashSourceField" class="hidden"><label for="cashSource">Исходная выдача или заём</label><select id="cashSource"></select></div>
+<div><label for="cashEntryDate">Дата</label><input type="date" id="cashEntryDate" value="${today()}"></div>
+<div><label for="cashEntryAmount">Сумма, AZN</label><input type="number" id="cashEntryAmount" min="0.01" step="0.01"></div>
+<div><label for="cashEntryMethod">Способ оплаты</label><select id="cashEntryMethod">
+<option>Наличные</option><option>Банковский перевод</option><option>Карта</option>
+</select></div>
+<div><label for="cashEntryComment">Комментарий</label><input id="cashEntryComment"></div>
+</div>
+<div class="actions"><button class="gold" onclick="saveCashEntry(this)">Сохранить</button></div>
+<p>Расходы из выданных денег внесите по объектам. В поле «Источник оплаты расхода» выберите выдачу мастеру.</p>
+</div>
+${sources.map(source=>{
+const linked=[...operations,...cashEntries].filter(o=>same(o.cash_source_id,source.id));
+return `<div class="panel">
+<h3>${esc(source.partner_name)} · ${cashRoleLabels[source.cash_role]}</h3>
+<p>${esc(source.operation_date)} · ${money(source.paid_amount)} ·
+<strong>Остаток ${money(cashSourceBalance(source))}</strong></p>
+${linked.length?`<div class="table-wrap"><table>
+<thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Сумма</th></tr></thead>
+<tbody>${linked.map(o=>`<tr><td>${esc(o.operation_date)}</td><td>${cashRoleLabels[o.cash_role]}</td>
+<td>${esc(projectName(o.project_id))}</td><td>${esc(o.description)}</td><td>${money(o.paid_amount)}</td></tr>`).join('')}</tbody>
+</table></div>`:''}
+</div>`;
+}).join('')}`;
+}
+
+function accountabilityRoleChanged(){
+const role=val('cashRole');
+const linked=role==='advance_return'||role==='loan_repayment';
+el('cashPersonField').classList.toggle('hidden',linked);
+el('cashSourceField').classList.toggle('hidden',!linked);
+el('cashSource').innerHTML='<option value="">Выберите запись</option>'+
+cashSourceOptions(role==='loan_repayment'?'loan':'advance');
+}
+
+async function saveCashEntry(button){
+const role=val('cashRole');
+const linked=role==='advance_return'||role==='loan_repayment';
+const source=cashEntries.find(o=>same(o.id,val('cashSource')));
+const person=linked?source?.partner_name:val('cashPerson').trim();
+const amount=round(n(val('cashEntryAmount')));
+const date=val('cashEntryDate');
+if(!person||!date||!(amount>0)||(linked&&amount>cashSourceBalance(source))){
+notify('Проверьте имя, дату и доступный остаток','error');
+return;
+}
+const expense=role==='advance'||role==='loan_repayment';
+button.disabled=true;
+try{
+const {error}=await db.from('financial_operations').insert({
+operation_type:expense?'expense':'income',
+project_id:null,
+description:val('cashEntryComment').trim()||cashRoleLabels[role],
+partner_name:person,
+operation_date:date,
+amount,paid_amount:amount,
+payment_method:val('cashEntryMethod'),
+payment_status:'Оплачено',
+quantity:expense?1:null,
+expense_kind:expense?'other':null,
+work_status:expense?'completed':null,
+cash_role:role,
+cash_source_id:linked?String(source.id):null
+});
+if(error)throw error;
+await refresh();
+notify('Операция сохранена');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
 }
 
 function openCashBreakdown(event){
@@ -1970,18 +2107,15 @@ section.focus({preventScroll:true});
 section.scrollIntoView({block:'start'});
 }
 
-function cashBreakdown(s){
-const {opening,total}=companyCash(s);
-const rows=operations.filter(o=>
-(o.operation_type==='income'||o.operation_type==='expense')&&
-n(o.paid_amount)!==0
-).sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
+function cashBreakdown(){
+const {opening,received,paid,total,rows}=companyCash();
+rows.sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
 const openingRows=accounts.filter(a=>n(a.opening_balance)!==0);
 return `
 <section class="panel" id="cash-breakdown" tabindex="-1">
 <h3>Расшифровка остатка кассы FNG Group</h3>
-<p>Начальный остаток ${money(opening)} + поступления ${money(s.received)} −
-фактические оплаты ${money(s.paid)} =
+<p>Начальный остаток ${money(opening)} + поступления ${money(received)} −
+выбытия ${money(paid)} =
 <strong class="${total<0?'red':'green'}">${money(total)}</strong></p>
 <p class="muted">Переводы между кассами компании не меняют общий остаток.</p>
 ${openingRows.length?`<details>
@@ -1998,8 +2132,8 @@ const amount=income?n(o.paid_amount):-n(o.paid_amount);
 return `<tr>
 <td>${esc(o.operation_date)}</td>
 <td>${esc(projectName(o.project_id))}</td>
-<td>${income?'Поступление':'Оплата расхода'}</td>
-<td>${esc(o.description)}</td>
+<td>${cashRoleLabels[o.cash_role]||(income?'Поступление':'Оплата расхода')}</td>
+<td>${o.cash_role?esc(o.partner_name)+' · ':''}${esc(o.description)}</td>
 <td class="${amount<0?'red':'green'}">${amount>0?'+':''}${money(amount)}</td>
 </tr>`;
 }).join('')||'<tr><td colspan="5">Поступлений и оплат пока нет</td></tr>'}
@@ -2010,9 +2144,8 @@ return `<tr>
 }
 
 function renderCash(){
-const s=summary(operations);
 el('content').innerHTML=`
-${cashBreakdown(s)}
+${cashBreakdown()}
 
 <div class="panel">
 <h3>Движение денег по объектам</h3>
