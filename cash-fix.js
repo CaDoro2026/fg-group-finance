@@ -10,7 +10,7 @@ o.operation_type==='income'&&
 o.project_id!=null);
 
 const completed=expenses.filter(o=>
-o.work_status==='completed');
+o.work_status!=='planned');
 
 const planned=expenses.filter(o=>
 o.work_status==='planned');
