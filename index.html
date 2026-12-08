@@ -7,67 +7,253 @@
 <title>FG GROUP — Construction Finance Control</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-:root{--navy:#17263d;--navy2:#223753;--gold:#c5a15b;--bg:#f3f5f8;--white:#fff;--text:#263449;--muted:#788598;--border:#e3e8ef;--green:#23865b;--red:#c64e4e}
+:root{
+--navy:#17263d;
+--navy2:#223753;
+--gold:#c5a15b;
+--bg:#f3f5f8;
+--white:#fff;
+--text:#263449;
+--muted:#788598;
+--border:#e3e8ef;
+--green:#23865b;
+--red:#c64e4e
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:var(--text)}
+body{
+margin:0;
+background:var(--bg);
+font-family:Arial,sans-serif;
+color:var(--text)
+}
 button,input,select,textarea{font:inherit}
-button{cursor:pointer;border:0;border-radius:8px;padding:11px 16px;background:var(--navy);color:white}
+button{
+cursor:pointer;
+border:0;
+border-radius:8px;
+padding:11px 16px;
+background:var(--navy);
+color:white
+}
 button:hover{opacity:.9}
-button.gold{background:var(--gold);color:#17263d;font-weight:bold}
-button.light{background:#edf1f6;color:var(--navy)}
+button:disabled{opacity:.5;cursor:wait}
+button.gold{
+background:var(--gold);
+color:var(--navy);
+font-weight:bold
+}
+button.light{
+background:#edf1f6;
+color:var(--navy)
+}
 button.danger{background:var(--red)}
-input,select,textarea{width:100%;padding:11px;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--text)}
-textarea{min-height:75px;resize:vertical}
-label{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
+input,select,textarea{
+width:100%;
+padding:11px;
+border:1px solid var(--border);
+border-radius:8px;
+background:white;
+color:var(--text)
+}
+textarea{min-height:75px}
+label{
+display:block;
+font-size:13px;
+color:var(--muted);
+margin-bottom:6px
+}
 .field{margin-bottom:13px}
-.login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:linear-gradient(135deg,#142239,#2d4563)}
-.login-card{background:#fff;width:100%;max-width:420px;padding:35px;border-radius:16px;box-shadow:0 15px 50px #0003}
-.logo{font-size:28px;font-weight:800;letter-spacing:3px;color:var(--navy)}
-.logo span{color:var(--gold)}
-.subtitle{font-size:12px;letter-spacing:2px;color:var(--muted);margin:8px 0 28px}
+.login{
+min-height:100vh;
+display:flex;
+align-items:center;
+justify-content:center;
+padding:20px;
+background:linear-gradient(135deg,#142239,#2d4563)
+}
+.login-card{
+background:white;
+width:100%;
+max-width:420px;
+padding:35px;
+border-radius:16px;
+box-shadow:0 15px 50px #0003
+}
+.logo{
+font-size:28px;
+font-weight:800;
+letter-spacing:3px;
+color:var(--navy)
+}
+.logo span,.brand span{color:var(--gold)}
+.subtitle{
+font-size:12px;
+letter-spacing:2px;
+color:var(--muted);
+margin:8px 0 28px
+}
 .login-card button{width:100%}
 #app{display:none;min-height:100vh}
-.sidebar{position:fixed;left:0;top:0;bottom:0;width:245px;background:var(--navy);color:white;padding:25px 15px;overflow:auto}
-.brand{font-size:22px;font-weight:bold;letter-spacing:2px;padding:0 12px 5px}
-.brand span{color:var(--gold)}
-.brand-sub{font-size:10px;letter-spacing:1.5px;color:#aeb9c8;padding:0 12px 28px}
-.nav-title{font-size:10px;color:#8494aa;padding:15px 12px 8px;letter-spacing:1.5px}
-.nav button{width:100%;text-align:left;background:transparent;color:#dce4ef;margin:2px 0;padding:12px;border-radius:8px}
-.nav button.active,.nav button:hover{background:#2a3d59;color:#fff}
-.main{margin-left:245px;padding:25px 30px;max-width:1600px}
-.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px;gap:12px}
-.topbar h1{font-size:24px;margin:0;color:var(--navy)}
+.sidebar{
+position:fixed;
+left:0;
+top:0;
+bottom:0;
+width:245px;
+background:var(--navy);
+color:white;
+padding:25px 15px;
+overflow:auto
+}
+.brand{
+font-size:22px;
+font-weight:bold;
+letter-spacing:2px;
+padding:0 12px 5px
+}
+.brand-sub{
+font-size:10px;
+letter-spacing:1.5px;
+color:#aeb9c8;
+padding:0 12px 28px
+}
+.nav-title{
+font-size:10px;
+color:#8494aa;
+padding:15px 12px 8px;
+letter-spacing:1.5px
+}
+.nav button{
+width:100%;
+text-align:left;
+background:transparent;
+color:#dce4ef;
+margin:2px 0;
+padding:12px
+}
+.nav button.active,.nav button:hover{
+background:#2a3d59;
+color:white
+}
+.main{
+margin-left:245px;
+padding:25px 30px;
+max-width:1800px
+}
+.topbar{
+display:flex;
+justify-content:space-between;
+align-items:center;
+margin-bottom:25px;
+gap:12px
+}
+.topbar h1{
+font-size:24px;
+margin:0;
+color:var(--navy)
+}
 .muted{color:var(--muted);font-size:13px}
-.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin-bottom:20px}
-.card,.panel{background:white;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
-.card .label{font-size:12px;color:var(--muted)}
-.card .value{font-size:25px;font-weight:bold;color:var(--navy);margin-top:10px}
-.card .hint{font-size:11px;color:var(--muted);margin-top:5px}
-.panel h3{margin:0 0 16px;color:var(--navy);font-size:16px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.formgrid .full{grid-column:1/-1}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cards{
+display:grid;
+grid-template-columns:repeat(4,minmax(0,1fr));
+gap:15px;
+margin-bottom:20px
+}
+.card,.panel{
+background:white;
+border:1px solid var(--border);
+border-radius:12px;
+padding:18px;
+margin-bottom:16px
+}
+.card .label{
+font-size:12px;
+color:var(--muted)
+}
+.card .value{
+font-size:24px;
+font-weight:bold;
+color:var(--navy);
+margin-top:10px;
+overflow-wrap:anywhere
+}
+.panel h3{
+margin:0 0 16px;
+color:var(--navy);
+font-size:16px
+}
+.grid2{
+display:grid;
+grid-template-columns:1fr 1fr;
+gap:16px
+}
+.formgrid{
+display:grid;
+grid-template-columns:repeat(2,minmax(0,1fr));
+gap:12px
+}
+.full{grid-column:1/-1}
+.actions{
+display:flex;
+gap:8px;
+flex-wrap:wrap;
+margin:12px 0
+}
 .table-wrap{overflow:auto}
-table{width:100%;border-collapse:collapse;min-width:650px}
-th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--border);font-size:13px}
-th{color:var(--muted);font-weight:600;background:#fafbfd}
+table{
+width:100%;
+border-collapse:collapse;
+min-width:650px
+}
+th,td{
+text-align:left;
+padding:12px 10px;
+border-bottom:1px solid var(--border);
+font-size:13px
+}
+th{
+color:var(--muted);
+background:#fafbfd
+}
 td strong{color:var(--navy)}
-.status{display:inline-block;padding:5px 9px;border-radius:20px;background:#edf1f6;font-size:11px}
-.status.green{background:#e5f5ed;color:var(--green)}
-.status.red{background:#fbeaea;color:var(--red)}
-.status.gold{background:#fff4dc;color:#98722c}
 .hidden{display:none!important}
-.notice{padding:12px;border-radius:8px;background:#fff6df;color:#795d21;font-size:13px;margin-bottom:15px}
+.notice{
+padding:12px;
+border-radius:8px;
+background:#fff6df;
+color:#795d21;
+font-size:13px;
+margin-bottom:15px
+}
 .success{background:#e8f6ee;color:#216d48}
 .error{background:#fdecec;color:#a83232}
-.empty{padding:25px;text-align:center;color:var(--muted)}
+.empty{
+padding:25px;
+text-align:center;
+color:var(--muted)
+}
+.green{color:var(--green)!important}
+.red{color:var(--red)!important}
 .small{font-size:12px}
-.right{text-align:right}
-hr{border:0;border-top:1px solid var(--border);margin:18px 0}
+hr{
+border:0;
+border-top:1px solid var(--border);
+margin:18px 0
+}
+.project-link{
+background:transparent;
+color:var(--navy);
+font-weight:bold;
+padding:4px;
+text-decoration:underline
+}
 @media(max-width:950px){
-.sidebar{position:relative;width:100%;height:auto;padding:15px}
-.brand-sub{padding-bottom:10px}
+.sidebar{
+position:relative;
+width:100%;
+height:auto;
+padding:15px
+}
 .nav{display:flex;overflow:auto;gap:5px}
 .nav-title{display:none}
 .nav button{white-space:nowrap;width:auto}
@@ -78,403 +264,1027 @@ hr{border:0;border-top:1px solid var(--border);margin:18px 0}
 .main{padding:12px}
 .cards,.grid2,.formgrid{grid-template-columns:1fr}
 .topbar{align-items:flex-start;flex-direction:column}
-.card .value{font-size:21px}
+}
+@media print{
+.sidebar,.actions,button,#message{display:none!important}
+.main{margin:0;padding:0}
 }
 </style>
 </head>
 <body>
 
 <div id="login" class="login">
-  <div class="login-card">
-    <div class="logo">FG <span>GROUP</span></div>
-    <div class="subtitle">CONSTRUCTION FINANCE CONTROL</div>
-    <div class="field"><label>Email</label><input id="email" type="email" placeholder="Введите email"></div>
-    <div class="field"><label>Пароль</label><input id="password" type="password" placeholder="Введите пароль"></div>
-    <button class="gold" onclick="signIn()">Войти в систему</button>
-    <div id="loginMsg" class="small" style="margin-top:14px"></div>
-  </div>
+<div class="login-card">
+<div class="logo">FG <span>GROUP</span></div>
+<div class="subtitle">CONSTRUCTION FINANCE CONTROL</div>
+<div class="field">
+<label>Email</label>
+<input id="email" type="email">
+</div>
+<div class="field">
+<label>Пароль</label>
+<input id="password" type="password">
+</div>
+<button class="gold" onclick="signIn()">Войти в систему</button>
+<div id="loginMsg" class="small"></div>
+</div>
 </div>
 
 <div id="app">
-  <aside class="sidebar">
-    <div class="brand">FG <span>GROUP</span></div>
-    <div class="brand-sub">CONSTRUCTION FINANCE CONTROL</div>
-    <div class="nav">
-      <div class="nav-title">ОБЗОР</div>
-      <button class="active" data-page="dashboard" onclick="showPage('dashboard',this)">◈ Главная панель</button>
-      <div class="nav-title">ФИНАНСЫ</div>
-      <button data-page="operations" onclick="showPage('operations',this)">↔ Доходы и расходы</button>
-      <button data-page="cash" onclick="showPage('cash',this)">▣ Кассы и остатки</button>
-      <button data-page="transfers" onclick="showPage('transfers',this)">⇄ Переводы между кассами</button>
-      <button data-page="budgets" onclick="showPage('budgets',this)">▤ Бюджеты</button>
-      <div class="nav-title">УПРАВЛЕНИЕ</div>
-      <button data-page="projects" onclick="showPage('projects',this)">⌂ Объекты / проекты</button>
-      <button data-page="partners" onclick="showPage('partners',this)">♙ Поставщики и заказчики</button>
-      <button data-page="categories" onclick="showPage('categories',this)">☷ Категории</button>
-      <button data-page="reports" onclick="showPage('reports',this)">▥ Отчёты</button>
-    </div>
-    <hr style="border-color:#40516a">
-    <button class="light" style="width:100%" onclick="signOut()">Выйти из системы</button>
-  </aside>
+<aside class="sidebar">
+<div class="brand">FG <span>GROUP</span></div>
+<div class="brand-sub">CONSTRUCTION FINANCE CONTROL</div>
+<div class="nav">
+<div class="nav-title">ОБЗОР</div>
+<button data-page="dashboard" onclick="showPage('dashboard')">◈ Главная панель</button>
+<div class="nav-title">ФИНАНСЫ</div>
+<button data-page="operations" onclick="showPage('operations')">↔ Доходы и расходы</button>
+<button data-page="cash" onclick="showPage('cash')">▣ Кассы и остатки</button>
+<button data-page="transfers" onclick="showPage('transfers')">⇄ Переводы между кассами</button>
+<button data-page="budgets" onclick="showPage('budgets')">▤ Бюджеты</button>
+<div class="nav-title">УПРАВЛЕНИЕ</div>
+<button data-page="projects" onclick="activeProject=null;showPage('projects')">⌂ Объекты / проекты</button>
+<button data-page="partners" onclick="showPage('partners')">♙ Поставщики и заказчики</button>
+<button data-page="categories" onclick="showPage('categories')">☷ Категории</button>
+<button data-page="reports" onclick="showPage('reports')">▥ Отчёты</button>
+</div>
+<hr>
+<button class="light" style="width:100%" onclick="signOut()">Выйти из системы</button>
+</aside>
 
-  <main class="main">
-    <div class="topbar">
-      <div>
-        <h1 id="pageTitle">Главная панель</h1>
-        <div class="muted">Финансовый контроль FG GROUP</div>
-      </div>
-      <div class="muted" id="today"></div>
-    </div>
-    <div id="message"></div>
-    <section id="page-dashboard"></section>
-    <section id="page-operations" class="hidden"></section>
-    <section id="page-cash" class="hidden"></section>
-    <section id="page-transfers" class="hidden"></section>
-    <section id="page-budgets" class="hidden"></section>
-    <section id="page-projects" class="hidden"></section>
-    <section id="page-partners" class="hidden"></section>
-    <section id="page-categories" class="hidden"></section>
-    <section id="page-reports" class="hidden"></section>
-  </main>
+<main class="main">
+<div class="topbar">
+<div>
+<h1 id="pageTitle">Главная панель</h1>
+<div class="muted">Финансовый контроль FG GROUP</div>
+</div>
+<div class="muted" id="today"></div>
+</div>
+<div id="message"></div>
+<div id="content"></div>
+</main>
 </div>
 
 <script>
-const SUPABASE_URL = 'https://wwmfxikeokwbpbdxftvo.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_iRmaANfeE9X54ON5d9i72A_ZOn3NHso';
-const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const SUPABASE_URL='https://wwmfxikeokwbpbdxftvo.supabase.co';
+const SUPABASE_KEY='sb_publishable_iRmaANfeE9X54ON5d9i72A_ZOn3NHso';
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
-let projects=[],categories=[],operations=[],accounts=[],balances=[],budgets=[],suppliers=[],customers=[],transfers=[];
+let projects=[],categories=[],operations=[],
+accounts=[],balances=[],budgets=[],
+suppliers=[],customers=[],transfers=[];
+
 let currentPage='dashboard';
+let activeProject=null;
+let editingOperation=null;
+let loadErrors=[];
 
-const money=n=>new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(n||0))+' AZN';
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const today=()=>new Date().toISOString().slice(0,10);
 const el=id=>document.getElementById(id);
 const val=id=>el(id)?.value?.trim()||'';
-const projectName=id=>projects.find(p=>String(p.id)===String(id))?.name||'—';
-const categoryName=id=>categories.find(c=>String(c.id)===String(id))?.name||'—';
-const accountName=id=>accounts.find(a=>String(a.id)===String(id))?.name||'—';
+const num=n=>Number(n||0);
+const money=n=>new Intl.NumberFormat('ru-RU',{
+minimumFractionDigits:2,
+maximumFractionDigits:2
+}).format(num(n))+' AZN';
+
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
+}[c]));
+
+const today=()=>{
+const d=new Date();
+return d.getFullYear()+'-'+
+String(d.getMonth()+1).padStart(2,'0')+'-'+
+String(d.getDate()).padStart(2,'0');
+};
+
+const same=(a,b)=>String(a)===String(b);
+const sum=(rows,key)=>rows.reduce((s,r)=>s+num(r[key]),0);
+const projectName=id=>projects.find(p=>same(p.id,id))?.name||'Общий';
+const categoryName=id=>categories.find(c=>same(c.id,id))?.name||'—';
+const accountName=id=>accounts.find(a=>same(a.id,id))?.name||'—';
 
 function notify(text,type='success'){
-  el('message').innerHTML=`<div class="notice ${type}">${esc(text)}</div>`;
-  setTimeout(()=>{el('message').innerHTML=''},5000);
+el('message').innerHTML=
+`<div class="notice ${type}">${esc(text)}</div>`;
 }
-function fmtDate(d){return d?new Date(d+'T00:00:00').toLocaleDateString('ru-RU'):'—'}
-function options(items,selected='',label='name'){
- return items.map(x=>`<option value="${x.id}" ${String(x.id)===String(selected)?'selected':''}>${esc(x[label])}</option>`).join('');
+
+function options(items,selected=''){
+return items.map(x=>`
+<option value="${esc(x.id)}" ${same(x.id,selected)?'selected':''}>
+${esc(x.name)}
+</option>`).join('');
 }
-function showPage(page,btn){
- currentPage=page;
- document.querySelectorAll('main section').forEach(x=>x.classList.add('hidden'));
- el('page-'+page).classList.remove('hidden');
- document.querySelectorAll('.nav button[data-page]').forEach(x=>x.classList.remove('active'));
- if(btn)btn.classList.add('active');
- else document.querySelector(`[data-page="${page}"]`)?.classList.add('active');
- const titles={dashboard:'Главная панель',operations:'Доходы и расходы',cash:'Кассы и остатки',transfers:'Переводы между кассами',budgets:'Бюджеты',projects:'Объекты / проекты',partners:'Поставщики и заказчики',categories:'Категории',reports:'Отчёты'};
- el('pageTitle').textContent=titles[page];
- renderPage(page);
+
+function card(name,value,color=''){
+return `<div class="card">
+<div class="label">${esc(name)}</div>
+<div class="value ${color}">${esc(value)}</div>
+</div>`;
 }
+
+function table(headers,rows){
+if(!rows.length)return '<div class="empty">Записей пока нет</div>';
+return `<div class="table-wrap"><table>
+<thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead>
+<tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody>
+</table></div>`;
+}
+
 async function signIn(){
- const email=val('email'),password=el('password').value;
- el('loginMsg').textContent='Проверка входа...';
- const {error}=await db.auth.signInWithPassword({email,password});
- if(error){el('loginMsg').textContent='Ошибка входа: '+error.message;return}
- await startApp();
+el('loginMsg').textContent='Проверка входа...';
+const {error}=await db.auth.signInWithPassword({
+email:val('email'),
+password:el('password').value
+});
+if(error){
+el('loginMsg').textContent=error.message;
+return;
 }
-async function signOut(){await db.auth.signOut();el('app').style.display='none';el('login').style.display='flex'}
+el('password').value='';
+await startApp();
+}
+
+async function signOut(){
+const {error}=await db.auth.signOut();
+if(error){notify(error.message,'error');return}
+projects=[];operations=[];categories=[];
+accounts=[];balances=[];budgets=[];
+suppliers=[];customers=[];transfers=[];
+activeProject=null;
+editingOperation=null;
+el('content').innerHTML='';
+el('message').innerHTML='';
+el('app').style.display='none';
+el('login').style.display='flex';
+}
+
 async function startApp(){
- el('login').style.display='none';el('app').style.display='block';
- el('today').textContent=new Date().toLocaleDateString('ru-RU');
- await loadAll();showPage(currentPage);
+el('login').style.display='none';
+el('app').style.display='block';
+el('today').textContent=new Date().toLocaleDateString('ru-RU');
+await loadAll();
+showPage('dashboard');
 }
 
-/* ИСПРАВЛЕННАЯ ЗАГРУЗКА ДАННЫХ */
+async function readTable(name){
+let rows=[];
+let start=0;
+const size=500;
+while(true){
+let q=db.from(name).select('*');
+q=q.order(name==='cash_balances'?'account_id':'id',{ascending:true});
+const {data,error}=await q.range(start,start+size-1);
+if(error){
+loadErrors.push(name+': '+error.message);
+return null;
+}
+rows.push(...(data||[]));
+if(!data||data.length<size)break;
+start+=size;
+}
+return rows.reverse();
+}
+
 async function loadAll(){
- const tables=[
-  ['projects','projects'],
-  ['categories','categories'],
-  ['financial_operations','operations'],
-  ['cash_accounts','accounts'],
-  ['cash_balances','balances'],
-  ['project_budgets','budgets'],
-  ['suppliers','suppliers'],
-  ['customers','customers'],
-  ['fund_transfers','transfers']
- ];
-
- for(const [table,target] of tables){
-  let query=db.from(table).select('*').limit(1000);
-
-  if(table!=='cash_balances'){
-    query=query.order('id',{ascending:false});
-  }
-
-  const {data,error}=await query;
-
-  if(error){
-    console.error('Ошибка загрузки '+table+':',error);
-
-    if(target==='projects') projects=[];
-    if(target==='categories') categories=[];
-    if(target==='operations') operations=[];
-    if(target==='accounts') accounts=[];
-    if(target==='balances') balances=[];
-    if(target==='budgets') budgets=[];
-    if(target==='suppliers') suppliers=[];
-    if(target==='customers') customers=[];
-    if(target==='transfers') transfers=[];
-
-    notify('Ошибка загрузки '+table+': '+error.message,'error');
-    continue;
-  }
-
-  const rows=data||[];
-
-  if(target==='projects') projects=rows;
-  if(target==='categories') categories=rows;
-  if(target==='operations') operations=rows;
-  if(target==='accounts') accounts=rows;
-  if(target==='balances') balances=rows;
-  if(target==='budgets') budgets=rows;
-  if(target==='suppliers') suppliers=rows;
-  if(target==='customers') customers=rows;
-  if(target==='transfers') transfers=rows;
- }
+loadErrors=[];
+const names=[
+'projects','categories','financial_operations',
+'cash_accounts','cash_balances','project_budgets',
+'suppliers','customers','fund_transfers'
+];
+const r=await Promise.all(names.map(readTable));
+projects=r[0]??projects;
+categories=r[1]??categories;
+operations=r[2]??operations;
+accounts=r[3]??accounts;
+balances=r[4]??balances;
+budgets=r[5]??budgets;
+suppliers=r[6]??suppliers;
+customers=r[7]??customers;
+transfers=r[8]??transfers;
 }
 
-function renderPage(page){
- const fn={dashboard:renderDashboard,operations:renderOperations,cash:renderCash,transfers:renderTransfers,budgets:renderBudgets,projects:renderProjects,partners:renderPartners,categories:renderCategories,reports:renderReports};
- fn[page]?.();
+async function refresh(){
+await loadAll();
+renderPage();
 }
-async function refresh(){await loadAll();renderPage(currentPage)}
+
+function showPage(page){
+currentPage=page;
+editingOperation=null;
+document.querySelectorAll('.nav button').forEach(b=>
+b.classList.toggle('active',b.dataset.page===page));
+const titles={
+dashboard:'Главная панель',
+operations:'Доходы и расходы',
+cash:'Кассы и остатки',
+transfers:'Переводы между кассами',
+budgets:'Бюджеты',
+projects:'Объекты / проекты',
+partners:'Поставщики и заказчики',
+categories:'Категории',
+reports:'Отчёты'
+};
+el('pageTitle').textContent=titles[page];
+renderPage();
+}
+
+function renderPage(){
+const pages={
+dashboard:renderDashboard,
+operations:renderOperations,
+cash:renderCash,
+transfers:renderTransfers,
+budgets:renderBudgets,
+projects:renderProjects,
+partners:renderPartners,
+categories:renderCategories,
+reports:renderReports
+};
+pages[currentPage]?.();
+if(loadErrors.length){
+notify('Не все данные загружены. Итоги могут быть неполными. '+loadErrors.join('; '),'error');
+}
+}
+
+function financialSummary(rows){
+const expenses=rows.filter(o=>o.operation_type==='expense');
+const incomes=rows.filter(o=>o.operation_type==='income');
+const cost=sum(expenses,'amount');
+const client=sum(expenses,'client_amount');
+const paid=sum(expenses,'paid_amount');
+const received=sum(incomes,'paid_amount');
+const incomplete=expenses.some(o=>o.client_amount==null);
+return {
+cost,client,paid,received,incomplete,
+profit:client-cost,
+supplierDebt:cost-paid,
+clientDebt:client-received,
+balance:received-paid,
+margin:client?((client-cost)/client*100):0
+};
+}
+
+function summaryCards(rows){
+const s=financialSummary(rows);
+return `<div class="cards">
+${card('Стоимость для клиента',money(s.client))}
+${card('Наша себестоимость',money(s.cost))}
+${card('Расчётная прибыль',s.incomplete?'Не определена':money(s.profit),s.profit>=0?'green':'red')}
+${card('Рентабельность',s.incomplete||!s.client?'—':s.margin.toFixed(1)+'%')}
+${card('Получено от клиента',money(s.received),'green')}
+${card('Фактически оплачено',money(s.paid))}
+${card('Долг поставщикам',money(s.supplierDebt),'red')}
+${card('Долг клиента',s.incomplete?'Не определён':money(Math.max(0,s.clientDebt)))}
+${card('Аванс клиента',s.incomplete?'Не определён':money(Math.max(0,-s.clientDebt)))}
+${card('Денежный остаток по объекту',money(s.balance),s.balance>=0?'green':'red')}
+</div>
+${s.incomplete?'<div class="notice">У некоторых расходов не указана цена клиента. Заполните её для точного расчёта прибыли.</div>':''}`;
+}
 
 function renderDashboard(){
- const income=operations.filter(x=>x.operation_type==='income').reduce((s,x)=>s+Number(x.paid_amount||0),0);
- const expense=operations.filter(x=>x.operation_type==='expense').reduce((s,x)=>s+Number(x.paid_amount||0),0);
- const totalCash=balances.reduce((s,x)=>s+Number(x.balance||0),0);
- const accrued=operations.reduce((s,x)=>s+Number(x.amount||0),0);
- el('page-dashboard').innerHTML=`
- <div class="cards">
-  <div class="card"><div class="label">Всего проектов</div><div class="value">${projects.length}</div><div class="hint">Активные и завершённые объекты</div></div>
-  <div class="card"><div class="label">Получено доходов</div><div class="value">${money(income)}</div><div class="hint">Фактически получено</div></div>
-  <div class="card"><div class="label">Оплачено расходов</div><div class="value">${money(expense)}</div><div class="hint">Фактически оплачено</div></div>
-  <div class="card"><div class="label">Остаток по кассам</div><div class="value">${money(totalCash)}</div><div class="hint">По всем кассовым счетам</div></div>
- </div>
- <div class="grid2">
-  <div class="panel"><h3>Последние финансовые операции</h3>${operationTable(operations.slice(0,7))}</div>
-  <div class="panel"><h3>Остатки по кассам</h3>${cashTable()}</div>
- </div>
- <div class="panel"><h3>Проекты</h3>${projectTable()}</div>`;
+const s=financialSummary(operations);
+const opening=sum(accounts,'opening_balance');
+el('content').innerHTML=`
+<div class="cards">
+${card('Всего объектов',projects.length)}
+${card('Получено денег',money(s.received),'green')}
+${card('Оплачено расходов',money(s.paid))}
+${card('Общий расчётный остаток',money(opening+s.balance))}
+</div>
+<div class="panel">
+<h3>Объекты компании</h3>
+${projectTable()}
+</div>
+<div class="panel">
+<h3>Последние операции</h3>
+${operationTable(operations.slice(0,10),false)}
+</div>
+<div class="panel">
+<h3>Остатки по кассам из базы</h3>
+${cashTable()}
+</div>`;
 }
 
-function operationTable(list){
- if(!list.length)return '<div class="empty">Операций пока нет</div>';
- return `<div class="table-wrap"><table><thead><tr><th>Дата</th><th>Тип</th><th>Проект</th><th>Описание</th><th>Сумма</th><th>Оплачено</th></tr></thead><tbody>
- ${list.map(o=>`<tr><td>${fmtDate(o.operation_date)}</td><td><span class="status ${o.operation_type==='income'?'green':'red'}">${o.operation_type==='income'?'Доход':'Расход'}</span></td><td>${esc(projectName(o.project_id))}</td><td>${esc(o.description||'—')}</td><td>${money(o.amount)}</td><td>${money(o.paid_amount)}</td></tr>`).join('')}
- </tbody></table></div>`;
-}
-function cashTable(){
- if(!accounts.length)return '<div class="empty">Кассы не найдены</div>';
- return `<div class="table-wrap"><table><thead><tr><th>Касса</th><th>Тип</th><th>Способ</th><th>Остаток</th></tr></thead><tbody>${accounts.map(a=>{
- const b=balances.find(x=>String(x.account_id)===String(a.id));
- return `<tr><td>${esc(a.name)}</td><td>${a.owner_type==='central'?'Центральная':'Объект'}</td><td>${esc(a.payment_method)}</td><td><strong>${money(b?.balance??a.opening_balance)}</strong></td></tr>`;
- }).join('')}</tbody></table></div>`;
-}
 function projectTable(){
- if(!projects.length)return '<div class="empty">Добавьте первый проект</div>';
- return `<div class="table-wrap"><table><thead><tr><th>Проект</th><th>Адрес</th><th>Период</th><th>Бюджет</th><th>Статус</th></tr></thead><tbody>${projects.map(p=>`<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.address||'—')}</td><td>${fmtDate(p.start_date)} — ${fmtDate(p.end_date)}</td><td>${money(p.budget)}</td><td>${esc(p.status||'Активный')}</td></tr>`).join('')}</tbody></table></div>`;
+return table(
+['Объект','Адрес','Получено','Наши расходы',
+'Для клиента','Прибыль','Остаток','Статус'],
+projects.map(p=>{
+const s=financialSummary(operations.filter(o=>same(o.project_id,p.id)));
+return [
+`<button class="project-link" onclick="openProject(${Number(p.id)})">${esc(p.name)}</button>`,
+esc(p.address||'—'),
+money(s.received),
+money(s.cost),
+money(s.client),
+s.incomplete?'—':`<strong class="${s.profit>=0?'green':'red'}">${money(s.profit)}</strong>`,
+money(s.balance),
+esc(p.status||'Активный')
+];
+}));
+}
+
+function renderProjects(){
+if(activeProject!==null){
+renderProjectDetail();
+return;
+}
+el('content').innerHTML=`
+<div class="panel">
+<h3>Все строительные объекты</h3>
+${projectTable()}
+</div>
+<div class="panel">
+<h3>Добавить новый объект</h3>
+<div class="formgrid">
+<div class="field"><label>Название объекта</label><input id="projectName"></div>
+<div class="field"><label>Адрес</label><input id="projectAddress"></div>
+<div class="field"><label>Дата начала</label><input id="projectStart" type="date"></div>
+<div class="field"><label>Дата окончания</label><input id="projectEnd" type="date"></div>
+<div class="field"><label>Бюджет AZN</label><input id="projectBudget" type="number" min="0" step="0.01"></div>
+<div class="field"><label>Статус</label><select id="projectStatus">
+<option>Активный</option>
+<option>Приостановлен</option>
+<option>Завершён</option>
+</select></div>
+</div>
+<button class="gold" onclick="addProject(this)">Добавить объект</button>
+</div>`;
+}
+
+async function writeQuery(query,btn,message){
+if(btn)btn.disabled=true;
+try{
+const {error}=await query;
+if(error){
+notify(error.message,'error');
+return false;
+}
+await refresh();
+if(!loadErrors.length)notify(message);
+return true;
+}catch(e){
+notify(e.message,'error');
+return false;
+}finally{
+if(btn)btn.disabled=false;
+}
+}
+
+async function addProject(btn){
+if(!val('projectName')){
+notify('Введите название объекта','error');
+return;
+}
+await writeQuery(db.from('projects').insert({
+name:val('projectName'),
+address:val('projectAddress'),
+start_date:val('projectStart')||null,
+end_date:val('projectEnd')||null,
+budget:num(val('projectBudget')),
+status:val('projectStatus')
+}),btn,'Объект добавлен');
+}
+
+function openProject(id){
+activeProject=id;
+showPage('projects');
+}
+
+function projectRows(){
+return operations.filter(o=>same(o.project_id,activeProject));
+}
+
+function renderProjectDetail(){
+const p=projects.find(x=>same(x.id,activeProject));
+if(!p){
+activeProject=null;
+renderProjects();
+return;
+}
+const rows=projectRows();
+el('content').innerHTML=`
+<div class="actions">
+<button class="light" onclick="activeProject=null;editingOperation=null;renderProjects()">← Все объекты</button>
+</div>
+<h2>${esc(p.name)}</h2>
+<p class="muted">${esc(p.address||'')}</p>
+${summaryCards(rows)}
+<div class="panel">
+<h3>Внести операцию по объекту</h3>
+${operationForm(true)}
+</div>
+<div class="panel">
+<h3>Все расходы объекта</h3>
+<div class="actions">
+<button onclick="projectReport(false)">Отчёт для клиента</button>
+<button onclick="projectReport(true)">Внутренний отчёт</button>
+<button class="light" onclick="exportReport(false)">Excel / CSV для клиента</button>
+<button class="light" onclick="exportReport(true)">Excel / CSV внутренний</button>
+</div>
+${operationTable(rows.filter(o=>o.operation_type==='expense'),true)}
+</div>
+<div class="panel">
+<h3>Поступления от клиента</h3>
+${operationTable(rows.filter(o=>o.operation_type==='income'),true)}
+</div>`;
+operationType();
+}
+
+function operationForm(inProject){
+return `
+<div class="formgrid">
+<div class="field">
+<label>Тип операции</label>
+<select id="opType" onchange="operationType()">
+<option value="expense">Расход</option>
+<option value="income">Поступление</option>
+</select>
+</div>
+<div class="field ${inProject?'hidden':''}">
+<label>Объект</label>
+<select id="opProject">
+<option value="">Общий / центральный</option>
+${options(projects,inProject?activeProject:'')}
+</select>
+</div>
+<div class="field">
+<label>Дата</label>
+<input id="opDate" type="date" value="${today()}">
+</div>
+<div class="field">
+<label>Категория</label>
+<select id="opCategory"></select>
+</div>
+<div class="field">
+<label>Материал / работа / назначение</label>
+<input id="opDescription" placeholder="Например: цемент">
+</div>
+<div class="field">
+<label>Поставщик / мастер / заказчик</label>
+<input id="opPartner" list="partnerList">
+<datalist id="partnerList">
+${[...suppliers,...customers].map(p=>`<option value="${esc(p.name)}"></option>`).join('')}
+</datalist>
+</div>
+<div class="field">
+<label id="amountLabel">Наша общая стоимость AZN</label>
+<input id="opAmount" type="number" min="0.01" step="0.01" oninput="calculateOperation()">
+</div>
+<div class="field" id="clientField">
+<label>Общая стоимость для клиента AZN</label>
+<input id="opClient" type="number" min="0" step="0.01" oninput="calculateOperation()">
+</div>
+<div class="field">
+<label>Фактически оплачено / получено AZN</label>
+<input id="opPaid" type="number" min="0" step="0.01" value="0" oninput="calculateOperation()">
+</div>
+<div class="field">
+<label>Способ оплаты</label>
+<select id="opMethod">
+<option>Наличные</option>
+<option>Банковский перевод</option>
+<option>Карта</option>
+</select>
+</div>
+<div class="field">
+<label>Прибыль по позиции</label>
+<h3 class="green" id="opProfit">—</h3>
+</div>
+<div class="field">
+<label>Неоплаченный остаток</label>
+<h3 id="opDebt">0.00 AZN</h3>
+</div>
+<div class="field full">
+<label>Документ / накладная (необязательно)</label>
+<input id="opFile" type="file">
+</div>
+</div>
+<div class="actions">
+<button class="gold" id="saveButton" onclick="saveOperation(this)">Сохранить операцию</button>
+<button class="light" onclick="editingOperation=null;renderPage()">Очистить</button>
+</div>`;
+}
+
+function operationType(){
+const type=val('opType');
+const income=type==='income';
+el('clientField').classList.toggle('hidden',income);
+el('amountLabel').textContent=income?'Сумма поступления AZN':'Наша общая стоимость AZN';
+el('opCategory').innerHTML='<option value="">Без категории</option>'+
+options(categories.filter(c=>c.type===type));
+calculateOperation();
+}
+
+function calculateOperation(){
+const cost=num(val('opAmount'));
+const client=num(val('opClient'));
+const profit=client-cost;
+el('opProfit').textContent=val('opType')==='expense'&&val('opClient')!==''?money(profit):'—';
+el('opProfit').className=profit>=0?'green':'red';
+el('opDebt').textContent=money(cost-num(val('opPaid')));
 }
 
 function renderOperations(){
- el('page-operations').innerHTML=`
- <div class="panel"><h3>Добавить финансовую операцию</h3>
- <div class="formgrid">
-  <div class="field"><label>Тип операции</label><select id="opType"><option value="expense">Расход</option><option value="income">Доход</option></select></div>
-  <div class="field"><label>Проект / объект</label><select id="opProject"><option value="">Общий / центральный</option>${options(projects)}</select></div>
-  <div class="field"><label>Категория</label><select id="opCategory">${categories.map(c=>`<option value="${c.id}">${esc(c.name)} (${c.type==='income'?'Доход':'Расход'})</option>`).join('')}</select></div>
-  <div class="field"><label>Дата операции</label><input id="opDate" type="date" value="${today()}"></div>
-  <div class="field"><label>Сумма начисления (AZN)</label><input id="opAmount" type="number" min="0.01" step="0.01" placeholder="0.00"></div>
-  <div class="field"><label>Фактически оплачено / получено (AZN)</label><input id="opPaid" type="number" min="0" step="0.01" value="0"></div>
-  <div class="field"><label>Способ оплаты</label><select id="opMethod"><option>Наличные</option><option>Банковский перевод</option><option>Карта</option></select></div>
-  <div class="field"><label>Статус оплаты</label><select id="opStatus"><option>Начислено</option><option>Частично оплачено</option><option>Оплачено</option></select></div>
-  <div class="field full"><label>Поставщик / заказчик / получатель</label><input id="opPartner" placeholder="Название контрагента"></div>
-  <div class="field full"><label>Описание / комментарий</label><textarea id="opDescription" placeholder="Подробности операции"></textarea></div>
-  <div class="field full"><label>Документ (необязательно)</label><input id="opFile" type="file"></div>
- </div>
- <button class="gold" onclick="addOperation()">Сохранить операцию</button>
- </div>
- <div class="panel"><h3>История операций</h3>${operationTable(operations)}</div>`;
+el('content').innerHTML=`
+<div class="panel">
+<h3>Добавить финансовую операцию</h3>
+${operationForm(false)}
+</div>
+<div class="panel">
+<h3>Все финансовые операции</h3>
+${operationTable(operations,true)}
+</div>`;
+operationType();
 }
-async function addOperation(){
- const type=val('opType'),amount=Number(val('opAmount')),paid=Number(val('opPaid')||0);
- if(!amount||amount<=0){notify('Укажите сумму операции','error');return}
- if(paid<0||paid>amount){notify('Оплаченная сумма не может быть больше общей суммы','error');return}
- const project=val('opProject');
- const data={operation_type:type,project_id:project?Number(project):null,category_id:val('opCategory')?Number(val('opCategory')):null,description:val('opDescription'),amount,paid_amount:paid,operation_date:val('opDate'),payment_method:val('opMethod'),payment_status:val('opStatus'),partner_name:val('opPartner')};
- const {data:created,error}=await db.from('financial_operations').insert(data).select().single();
- if(error){notify('Ошибка сохранения: '+error.message,'error');return}
- const file=el('opFile').files[0];
- if(file){
-  const path=`${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;
-  const upload=await db.storage.from('fg-documents').upload(path,file);
-  if(upload.error)notify('Операция сохранена, но документ не загружен: '+upload.error.message,'error');
-  else{
-   const doc=await db.from('documents').insert({operation_id:created.id,file_name:file.name,file_path:path});
-   if(doc.error)notify('Операция сохранена, ошибка записи документа: '+doc.error.message,'error');
-  }
- }
- notify('Операция сохранена');
- await refresh();
+
+function operationTable(rows,actions){
+const headers=[
+'Дата','Тип','Объект','Наименование','Категория',
+'Поставщик / мастер','Наша сумма',
+'Для клиента','Прибыль','Оплачено','Остаток'
+];
+if(actions)headers.push('Действия');
+return table(headers,rows.map(o=>{
+const expense=o.operation_type==='expense';
+const known=expense&&o.client_amount!=null;
+const r=[
+esc(o.operation_date),
+expense?'<span class="red">Расход</span>':'<span class="green">Поступление</span>',
+esc(projectName(o.project_id)),
+esc(o.description),
+esc(categoryName(o.category_id)),
+esc(o.partner_name||'—'),
+money(o.amount),
+known?money(o.client_amount):'—',
+known?`<strong class="${num(o.client_amount)>=num(o.amount)?'green':'red'}">${money(num(o.client_amount)-num(o.amount))}</strong>`:'—',
+money(o.paid_amount),
+money(num(o.amount)-num(o.paid_amount))
+];
+if(actions)r.push(`
+<button class="light" onclick="editOperation(${Number(o.id)})">Изменить</button>
+<button class="danger" onclick="deleteOperation(${Number(o.id)})">Удалить</button>`);
+return r;
+}));
 }
-function renderProjects(){
- el('page-projects').innerHTML=`
- <div class="panel"><h3>Добавить проект / объект</h3><div class="formgrid">
- <div class="field"><label>Название проекта</label><input id="projectName" placeholder="Название объекта"></div>
- <div class="field"><label>Адрес</label><input id="projectAddress" placeholder="Адрес объекта"></div>
- <div class="field"><label>Дата начала</label><input id="projectStart" type="date"></div>
- <div class="field"><label>Дата окончания</label><input id="projectEnd" type="date"></div>
- <div class="field"><label>Общий бюджет (AZN)</label><input id="projectBudget" type="number" min="0" step="0.01"></div>
- <div class="field"><label>Статус</label><select id="projectStatus"><option>Активный</option><option>Приостановлен</option><option>Завершён</option></select></div>
- </div><button class="gold" onclick="addProject()">Добавить проект</button></div>
- <div class="panel"><h3>Все проекты</h3>${projectTable()}</div>`;
+
+function editOperation(id){
+const o=operations.find(x=>same(x.id,id));
+if(!o)return;
+editingOperation=id;
+el('opType').value=o.operation_type;
+operationType();
+const fields={
+opProject:o.project_id,
+opDate:o.operation_date,
+opCategory:o.category_id,
+opDescription:o.description,
+opPartner:o.partner_name,
+opAmount:o.amount,
+opClient:o.client_amount,
+opPaid:o.paid_amount,
+opMethod:o.payment_method
+};
+Object.entries(fields).forEach(([k,v])=>{
+if(el(k))el(k).value=v??'';
+});
+calculateOperation();
+el('saveButton').textContent='Сохранить изменения';
+el('opType').scrollIntoView({behavior:'smooth'});
 }
-async function addProject(){
- if(!val('projectName')){notify('Введите название проекта','error');return}
- const {data,error}=await db.from('projects').insert({name:val('projectName'),address:val('projectAddress'),start_date:val('projectStart')||null,end_date:val('projectEnd')||null,budget:Number(val('projectBudget')||0),status:val('projectStatus')}).select().single();
- if(error){notify('Ошибка: '+error.message,'error');return}
- notify('Проект добавлен');
- await refresh();
+
+async function saveOperation(btn){
+const type=val('opType');
+const amount=num(val('opAmount'));
+const paid=num(val('opPaid'));
+const client=num(val('opClient'));
+const project=currentPage==='projects'?activeProject:val('opProject');
+
+if(!val('opDescription')||!val('opDate')||
+!Number.isFinite(amount)||amount<=0||
+!Number.isFinite(paid)||paid<0||paid>amount||
+(type==='expense'&&project&&
+(val('opClient')===''||!Number.isFinite(client)||client<0))){
+notify('Проверьте дату, описание и суммы','error');
+return;
 }
+
+const data={
+operation_type:type,
+project_id:project?Number(project):null,
+category_id:val('opCategory')?Number(val('opCategory')):null,
+description:val('opDescription'),
+partner_name:val('opPartner'),
+amount,
+paid_amount:paid,
+client_amount:type==='expense'&&val('opClient')!==''?client:null,
+operation_date:val('opDate'),
+payment_method:val('opMethod'),
+payment_status:paid===amount?'Оплачено':paid>0?'Частично оплачено':'Начислено'
+};
+
+btn.disabled=true;
+try{
+let q=db.from('financial_operations');
+const result=editingOperation===null?
+await q.insert(data).select().single():
+await q.update(data).eq('id',editingOperation).select().single();
+
+if(result.error){
+notify(result.error.message,'error');
+return;
+}
+
+const file=el('opFile').files[0];
+let documentError='';
+if(file){
+const path=Date.now()+'_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+const upload=await db.storage.from('fg-documents').upload(path,file);
+if(upload.error){
+documentError=upload.error.message;
+}else{
+const doc=await db.from('documents').insert({
+operation_id:result.data.id,
+file_name:file.name,
+file_path:path
+});
+if(doc.error)documentError=doc.error.message;
+}
+}
+editingOperation=null;
+await refresh();
+if(documentError){
+notify('Операция сохранена, но документ не прикреплён: '+documentError,'error');
+}else if(!loadErrors.length){
+notify('Операция успешно сохранена');
+}
+}catch(e){
+notify(e.message,'error');
+}finally{
+btn.disabled=false;
+}
+}
+
+async function deleteOperation(id){
+if(!confirm('Удалить финансовую операцию?'))return;
+editingOperation=null;
+await writeQuery(
+db.from('financial_operations').delete().eq('id',id).select().single(),
+null,'Операция удалена'
+);
+}
+
+function cashTable(){
+return table(['Касса','Тип','Способ','Остаток из базы'],
+accounts.map(a=>{
+const b=balances.find(x=>same(x.account_id,a.id));
+return [
+esc(a.name),
+a.owner_type==='central'?'Центральная':'Объект',
+esc(a.payment_method),
+money(b?.balance??a.opening_balance)
+];
+}));
+}
+
 function renderCash(){
- el('page-cash').innerHTML=`
- <div class="panel"><h3>Кассы и остатки</h3>
- <div class="notice">Переводы между кассами отображаются отдельно и не считаются доходами или расходами.</div>
- ${cashTable()}</div>
- <div class="panel"><h3>Создать кассу</h3><div class="formgrid">
- <div class="field"><label>Название кассы</label><input id="cashName" placeholder="Например: Касса объекта 1"></div>
- <div class="field"><label>Тип владельца</label><select id="cashOwner" onchange="toggleCashProject()"><option value="central">Центральная касса</option><option value="project">Касса проекта</option></select></div>
- <div class="field hidden" id="cashProjectField"><label>Проект</label><select id="cashProject">${options(projects)}</select></div>
- <div class="field"><label>Способ хранения</label><select id="cashMethod"><option>Наличные</option><option>Банковский перевод</option><option>Карта</option></select></div>
- <div class="field"><label>Начальный остаток (AZN)</label><input id="cashOpening" type="number" min="0" step="0.01" value="0"></div>
- </div><button class="gold" onclick="addCashAccount()">Создать кассу</button></div>`;
+const s=financialSummary(operations);
+el('content').innerHTML=`
+<div class="cards">
+${card('Начальные остатки',money(sum(accounts,'opening_balance')))}
+${card('Все поступления',money(s.received))}
+${card('Все фактические оплаты',money(s.paid))}
+${card('Общий расчётный остаток',money(sum(accounts,'opening_balance')+s.balance))}
+</div>
+<div class="panel">
+<h3>Кассы компании</h3>
+<div class="notice">Общий расчётный остаток учитывает все фактические поступления и оплаты. Переводы между кассами не изменяют общий остаток. Остатки отдельных касс показаны по данным базы.</div>
+${cashTable()}
+</div>
+<div class="panel">
+<h3>Создать кассу</h3>
+<div class="formgrid">
+<div class="field"><label>Название</label><input id="cashName"></div>
+<div class="field"><label>Тип</label><select id="cashOwner" onchange="el('cashProjectField').classList.toggle('hidden',this.value!=='project')">
+<option value="central">Центральная касса</option>
+<option value="project">Касса объекта</option>
+</select></div>
+<div class="field hidden" id="cashProjectField"><label>Объект</label><select id="cashProject">${options(projects)}</select></div>
+<div class="field"><label>Способ хранения</label><select id="cashMethod">
+<option>Наличные</option><option>Банковский перевод</option><option>Карта</option>
+</select></div>
+<div class="field"><label>Начальный остаток</label><input id="cashOpening" type="number" min="0" step="0.01" value="0"></div>
+</div>
+<button class="gold" onclick="addCash(this)">Создать кассу</button>
+</div>`;
 }
-function toggleCashProject(){el('cashProjectField').classList.toggle('hidden',val('cashOwner')!=='project')}
-async function addCashAccount(){
- if(!val('cashName')){notify('Введите название кассы','error');return}
- const owner=val('cashOwner');
- const {error}=await db.from('cash_accounts').insert({name:val('cashName'),owner_type:owner,project_id:owner==='project'&&val('cashProject')?Number(val('cashProject')):null,payment_method:val('cashMethod'),opening_balance:Number(val('cashOpening')||0)});
- if(error){notify('Ошибка создания кассы: '+error.message,'error');return}
- notify('Касса создана');await refresh();
+
+async function addCash(btn){
+if(!val('cashName')||num(val('cashOpening'))<0||
+(val('cashOwner')==='project'&&!val('cashProject'))){
+notify('Заполните данные кассы','error');return;
 }
+await writeQuery(db.from('cash_accounts').insert({
+name:val('cashName'),
+owner_type:val('cashOwner'),
+project_id:val('cashOwner')==='project'?Number(val('cashProject')):null,
+payment_method:val('cashMethod'),
+opening_balance:num(val('cashOpening'))
+}),btn,'Касса создана');
+}
+
 function renderTransfers(){
- el('page-transfers').innerHTML=`
- <div class="panel"><h3>Перевод денег между кассами</h3>
- <div class="notice">Перевод уменьшает остаток кассы-отправителя и увеличивает остаток кассы-получателя. Он не попадает в доходы или расходы.</div>
- <div class="formgrid">
- <div class="field"><label>Откуда перевести</label><select id="transferFrom">${options(accounts)}</select></div>
- <div class="field"><label>Куда перевести</label><select id="transferTo">${options(accounts)}</select></div>
- <div class="field"><label>Сумма (AZN)</label><input id="transferAmount" type="number" min="0.01" step="0.01"></div>
- <div class="field"><label>Дата перевода</label><input id="transferDate" type="date" value="${today()}"></div>
- <div class="field"><label>Способ перевода</label><select id="transferMethod"><option>Наличные</option><option>Банковский перевод</option><option>Карта</option></select></div>
- <div class="field"><label>Комментарий</label><input id="transferComment" placeholder="Назначение перевода"></div>
- </div><button class="gold" onclick="makeTransfer()">Выполнить перевод</button></div>
- <div class="panel"><h3>История переводов</h3>${transferTable()}</div>`;
+el('content').innerHTML=`
+<div class="panel">
+<h3>Перевод между кассами</h3>
+<div class="formgrid">
+<div class="field"><label>Откуда</label><select id="transferFrom">${options(accounts)}</select></div>
+<div class="field"><label>Куда</label><select id="transferTo">${options(accounts)}</select></div>
+<div class="field"><label>Сумма</label><input id="transferAmount" type="number" min="0.01" step="0.01"></div>
+<div class="field"><label>Дата</label><input id="transferDate" type="date" value="${today()}"></div>
+<div class="field"><label>Способ</label><select id="transferMethod"><option>Наличные</option><option>Банковский перевод</option><option>Карта</option></select></div>
+<div class="field"><label>Комментарий</label><input id="transferComment"></div>
+</div>
+<button class="gold" onclick="makeTransfer(this)">Выполнить перевод</button>
+</div>
+<div class="panel">
+<h3>История переводов</h3>
+${table(['Дата','Откуда','Куда','Сумма','Комментарий'],transfers.map(t=>[
+esc(t.transfer_date),
+esc(accountName(t.from_account_id)),
+esc(accountName(t.to_account_id)),
+money(t.amount),
+esc(t.comment)
+]))}
+</div>`;
 }
-function transferTable(){
- if(!transfers.length)return '<div class="empty">Переводов пока нет</div>';
- return `<div class="table-wrap"><table><thead><tr><th>Дата</th><th>Откуда</th><th>Куда</th><th>Сумма</th><th>Способ</th><th>Комментарий</th></tr></thead><tbody>${transfers.map(t=>`<tr><td>${fmtDate(t.transfer_date)}</td><td>${esc(accountName(t.from_account_id))}</td><td>${esc(accountName(t.to_account_id))}</td><td><strong>${money(t.amount)}</strong></td><td>${esc(t.payment_method)}</td><td>${esc(t.comment||'—')}</td></tr>`).join('')}</tbody></table></div>`;
+
+async function makeTransfer(btn){
+const from=Number(val('transferFrom'));
+const to=Number(val('transferTo'));
+const amount=num(val('transferAmount'));
+if(!from||!to||from===to||amount<=0||!val('transferDate')){
+notify('Проверьте данные перевода','error');return;
 }
-async function makeTransfer(){
- const from=Number(val('transferFrom')),to=Number(val('transferTo')),amount=Number(val('transferAmount'));
- if(!from||!to||from===to){notify('Выберите разные кассы отправителя и получателя','error');return}
- if(!amount||amount<=0){notify('Введите сумму перевода','error');return}
- const {error}=await db.rpc('make_fund_transfer',{p_from_account_id:from,p_to_account_id:to,p_amount:amount,p_transfer_date:val('transferDate'),p_payment_method:val('transferMethod'),p_comment:val('transferComment')});
- if(error){notify('Перевод не выполнен: '+error.message,'error');return}
- notify('Перевод успешно выполнен');await refresh();
+await writeQuery(db.rpc('make_fund_transfer',{
+p_from_account_id:from,
+p_to_account_id:to,
+p_amount:amount,
+p_transfer_date:val('transferDate'),
+p_payment_method:val('transferMethod'),
+p_comment:val('transferComment')
+}),btn,'Перевод выполнен');
 }
-function renderCategories(){
- el('page-categories').innerHTML=`
- <div class="panel"><h3>Добавить категорию</h3><div class="formgrid">
- <div class="field"><label>Название</label><input id="catName" placeholder="Название категории"></div>
- <div class="field"><label>Тип</label><select id="catType"><option value="expense">Расход</option><option value="income">Доход</option></select></div>
- </div><button class="gold" onclick="addCategory()">Добавить категорию</button></div>
- <div class="panel"><h3>Категории</h3><div class="table-wrap"><table><thead><tr><th>Название</th><th>Тип</th><th>Активна</th><th></th></tr></thead><tbody>${categories.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.type==='income'?'Доход':'Расход'}</td><td>${c.active?'Да':'Нет'}</td><td><button class="light" onclick="toggleCategory(${c.id},${!c.active})">${c.active?'Отключить':'Включить'}</button></td></tr>`).join('')}</tbody></table></div></div>`;
-}
-async function addCategory(){
- if(!val('catName')){notify('Введите название категории','error');return}
- const {error}=await db.from('categories').insert({name:val('catName'),type:val('catType'),active:true});
- if(error){notify('Ошибка: '+error.message,'error');return}
- notify('Категория добавлена');await refresh();
-}
-async function toggleCategory(id,active){
- const {error}=await db.from('categories').update({active}).eq('id',id);
- if(error){notify(error.message,'error');return}
- await refresh();
-}
-function renderPartners(){
- el('page-partners').innerHTML=`
- <div class="grid2">
- <div class="panel"><h3>Добавить поставщика</h3><div class="field"><label>Название</label><input id="supplierName"></div><div class="field"><label>Телефон</label><input id="supplierPhone"></div><button class="gold" onclick="addPartner('suppliers')">Сохранить поставщика</button>
- <hr><h3>Поставщики</h3>${partnerTable(suppliers)}</div>
- <div class="panel"><h3>Добавить заказчика</h3><div class="field"><label>Название</label><input id="customerName"></div><div class="field"><label>Телефон</label><input id="customerPhone"></div><button class="gold" onclick="addPartner('customers')">Сохранить заказчика</button>
- <hr><h3>Заказчики</h3>${partnerTable(customers)}</div>
- </div>`;
-}
-function partnerTable(items){
- if(!items.length)return '<div class="empty">Список пуст</div>';
- return `<div class="table-wrap"><table><thead><tr><th>Название</th><th>Телефон</th></tr></thead><tbody>${items.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.phone||'—')}</td></tr>`).join('')}</tbody></table></div>`;
-}
-async function addPartner(table){
- const supplier=table==='suppliers',name=val(supplier?'supplierName':'customerName'),phone=val(supplier?'supplierPhone':'customerPhone');
- if(!name){notify('Введите название','error');return}
- const {error}=await db.from(table).insert({name,phone});
- if(error){notify(error.message,'error');return}
- notify('Запись добавлена');await refresh();
-}
+
 function renderBudgets(){
- el('page-budgets').innerHTML=`
- <div class="panel"><h3>Установить бюджет по категории</h3><div class="formgrid">
- <div class="field"><label>Проект</label><select id="budgetProject">${options(projects)}</select></div>
- <div class="field"><label>Категория расходов</label><select id="budgetCategory">${categories.filter(c=>c.type==='expense').map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
- <div class="field"><label>Плановая сумма (AZN)</label><input id="budgetAmount" type="number" min="0" step="0.01"></div>
- </div><button class="gold" onclick="saveBudget()">Сохранить бюджет</button></div>
- <div class="panel"><h3>План и фактические расходы</h3>${budgetTable()}</div>`;
+el('content').innerHTML=`
+<div class="panel">
+<h3>Бюджет объекта по категории</h3>
+<div class="formgrid">
+<div class="field"><label>Объект</label><select id="budgetProject">${options(projects)}</select></div>
+<div class="field"><label>Категория</label><select id="budgetCategory">${options(categories.filter(c=>c.type==='expense'))}</select></div>
+<div class="field"><label>Плановая сумма</label><input id="budgetAmount" type="number" min="0" step="0.01"></div>
+</div>
+<button class="gold" onclick="saveBudget(this)">Сохранить бюджет</button>
+</div>
+<div class="panel">
+<h3>План и фактические расходы</h3>
+${table(['Объект','Категория','План','Себестоимость','Оплачено','Остаток бюджета'],budgets.map(b=>{
+const rows=operations.filter(o=>o.operation_type==='expense'&&same(o.project_id,b.project_id)&&same(o.category_id,b.category_id));
+return [
+esc(projectName(b.project_id)),
+esc(categoryName(b.category_id)),
+money(b.planned_amount),
+money(sum(rows,'amount')),
+money(sum(rows,'paid_amount')),
+money(num(b.planned_amount)-sum(rows,'amount'))
+];
+}))}
+</div>`;
 }
-function budgetTable(){
- if(!budgets.length)return '<div class="empty">Бюджеты пока не заданы</div>';
- return `<div class="table-wrap"><table><thead><tr><th>Проект</th><th>Категория</th><th>План</th><th>Фактически оплачено</th><th>Остаток</th></tr></thead><tbody>${budgets.map(b=>{
- const actual=operations.filter(o=>o.operation_type==='expense'&&String(o.project_id)===String(b.project_id)&&String(o.category_id)===String(b.category_id)).reduce((s,o)=>s+Number(o.paid_amount||0),0);
- return `<tr><td>${esc(projectName(b.project_id))}</td><td>${esc(categoryName(b.category_id))}</td><td>${money(b.planned_amount)}</td><td>${money(actual)}</td><td>${money(Number(b.planned_amount)-actual)}</td></tr>`;
- }).join('')}</tbody></table></div>`;
+
+async function saveBudget(btn){
+if(!val('budgetProject')||!val('budgetCategory')||val('budgetAmount')===''||num(val('budgetAmount'))<0){
+notify('Заполните поля бюджета','error');return;
 }
-async function saveBudget(){
- const project=val('budgetProject'),category=val('budgetCategory'),amount=Number(val('budgetAmount'));
- if(!project||!category||amount<0||!Number.isFinite(amount)){notify('Заполните все поля','error');return}
- const {error}=await db.from('project_budgets').upsert({project_id:Number(project),category_id:Number(category),planned_amount:amount},{onConflict:'project_id,category_id'});
- if(error){notify('Ошибка сохранения бюджета: '+error.message,'error');return}
- notify('Бюджет сохранён');await refresh();
+await writeQuery(db.from('project_budgets').upsert({
+project_id:Number(val('budgetProject')),
+category_id:Number(val('budgetCategory')),
+planned_amount:num(val('budgetAmount'))
+},{onConflict:'project_id,category_id'}),btn,'Бюджет сохранён');
 }
+
+function renderCategories(){
+el('content').innerHTML=`
+<div class="panel">
+<h3>Добавить категорию</h3>
+<div class="formgrid">
+<div class="field"><label>Название</label><input id="catName"></div>
+<div class="field"><label>Тип</label><select id="catType">
+<option value="expense">Расход</option>
+<option value="income">Доход</option>
+</select></div>
+</div>
+<button class="gold" onclick="addCategory(this)">Добавить категорию</button>
+</div>
+<div class="panel">
+<h3>Все категории</h3>
+${table(['Название','Тип','Активна','Действия'],categories.map(c=>[
+esc(c.name),
+c.type==='income'?'Доход':'Расход',
+c.active?'Да':'Нет',
+`<button class="light" onclick="toggleCategory(${Number(c.id)},${!c.active},this)">${c.active?'Отключить':'Включить'}</button>`
+]))}
+</div>`;
+}
+
+async function addCategory(btn){
+if(!val('catName')){
+notify('Введите название категории','error');return;
+}
+await writeQuery(db.from('categories').insert({
+name:val('catName'),
+type:val('catType'),
+active:true
+}),btn,'Категория добавлена');
+}
+
+async function toggleCategory(id,active,btn){
+await writeQuery(db.from('categories').update({active}).eq('id',id),btn,'Категория обновлена');
+}
+
+function renderPartners(){
+el('content').innerHTML=`
+<div class="grid2">
+${partnerPanel('suppliers','Поставщики и мастера',suppliers)}
+${partnerPanel('customers','Заказчики',customers)}
+</div>`;
+}
+
+function partnerPanel(type,title,rows){
+return `<div class="panel">
+<h3>${title}</h3>
+<div class="field"><label>Название / имя</label><input id="${type}Name"></div>
+<div class="field"><label>Телефон</label><input id="${type}Phone"></div>
+<button class="gold" onclick="addPartner('${type}',this)">Добавить</button>
+<hr>
+${table(['Название','Телефон'],rows.map(p=>[
+esc(p.name),esc(p.phone||'—')
+]))}
+</div>`;
+}
+
+async function addPartner(type,btn){
+if(!['suppliers','customers'].includes(type))return;
+if(!val(type+'Name')){
+notify('Введите название','error');return;
+}
+await writeQuery(db.from(type).insert({
+name:val(type+'Name'),
+phone:val(type+'Phone')
+}),btn,'Контрагент добавлен');
+}
+
 function renderReports(){
- const income=operations.filter(x=>x.operation_type==='income').reduce((s,x)=>s+Number(x.paid_amount||0),0);
- const expense=operations.filter(x=>x.operation_type==='expense').reduce((s,x)=>s+Number(x.paid_amount||0),0);
- const accruedIncome=operations.filter(x=>x.operation_type==='income').reduce((s,x)=>s+Number(x.amount||0),0);
- const accruedExpense=operations.filter(x=>x.operation_type==='expense').reduce((s,x)=>s+Number(x.amount||0),0);
- el('page-reports').innerHTML=`
- <div class="panel"><h3>Финансовый отчёт</h3>
- <div class="cards">
- <div class="card"><div class="label">Начислено доходов</div><div class="value">${money(accruedIncome)}</div></div>
- <div class="card"><div class="label">Получено доходов</div><div class="value">${money(income)}</div></div>
- <div class="card"><div class="label">Начислено расходов</div><div class="value">${money(accruedExpense)}</div></div>
- <div class="card"><div class="label">Оплачено расходов</div><div class="value">${money(expense)}</div></div>
- </div>
- <h3>Итог по фактическим платежам</h3>
- <div class="value" style="font-size:25px;color:${income-expense>=0?'var(--green)':'var(--red)'}">${money(income-expense)}</div>
- <p class="muted">Разница между фактически полученными доходами и оплаченными расходами. Переводы между кассами в этот расчёт не включены.</p>
- <button class="gold" onclick="window.print()">Печать отчёта</button>
- </div>
- <div class="panel"><h3>Операции для отчёта</h3>${operationTable(operations)}</div>`;
+el('content').innerHTML=`
+<div class="panel">
+<h3>Финансовая сводка компании</h3>
+${summaryCards(operations)}
+</div>
+<div class="panel">
+<h3>Отчёты по объектам</h3>
+${projectTable()}
+</div>
+<div class="panel">
+<h3>Все операции</h3>
+<div class="actions">
+<button onclick="window.print()">Печать внутреннего отчёта</button>
+<button class="light" onclick="exportReport(true,true)">Выгрузить CSV</button>
+</div>
+${operationTable(operations,false)}
+</div>`;
 }
-db.auth.getSession().then(({data})=>{if(data.session)startApp()});
+
+function reportData(internal,all=false){
+const rows=all?operations:projectRows();
+const expenses=rows.filter(o=>o.operation_type==='expense');
+const s=financialSummary(rows);
+
+const headers=internal?
+['Дата','Объект','Тип','Наименование','Категория','Контрагент','Наша стоимость','Цена клиента','Прибыль','Оплачено']:
+['Дата','Наименование','Стоимость AZN'];
+
+const data=internal?
+rows.map(o=>[
+o.operation_date,
+projectName(o.project_id),
+o.operation_type==='expense'?'Расход':'Поступление',
+o.description,
+categoryName(o.category_id),
+o.partner_name,
+num(o.amount),
+o.client_amount??'',
+o.operation_type==='expense'&&o.client_amount!=null?num(o.client_amount)-num(o.amount):'',
+num(o.paid_amount)
+]):
+expenses.map(o=>[
+o.operation_date,
+o.description,
+o.client_amount??'Не указано'
+]);
+
+return {headers,data,s};
+}
+
+function projectReport(internal){
+const p=projects.find(x=>same(x.id,activeProject));
+if(!p)return;
+const {headers,data,s}=reportData(internal);
+const w=window.open('','_blank');
+if(!w){
+notify('Разрешите всплывающие окна','error');return;
+}
+const totals=internal?`
+<p>Наша себестоимость: ${money(s.cost)}</p>
+<p>Фактически оплачено: ${money(s.paid)}</p>
+<p>Расчётная прибыль: ${s.incomplete?'Не определена':money(s.profit)}</p>
+<p>Долг поставщикам: ${money(s.supplierDebt)}</p>
+<p>Денежный остаток: ${money(s.balance)}</p>`:'';
+
+w.document.write(`
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>FG GROUP — Отчёт</title>
+<style>
+body{font-family:Arial;padding:30px;color:#17263d}
+table{width:100%;border-collapse:collapse}
+th,td{border:1px solid #ddd;padding:10px;text-align:left}
+th{background:#edf1f6}
+button{padding:12px;cursor:pointer}
+@media print{button{display:none}}
+</style>
+</head>
+<body>
+<h1>FG GROUP</h1>
+<h2>${esc(p.name)}</h2>
+<h3>${internal?'Внутренний финансовый отчёт':'Отчёт для заказчика'}</h3>
+<p>Дата отчёта: ${today()}</p>
+${table(headers,data.map(r=>r.map(esc)))}
+<h3>Общая стоимость: ${money(s.client)}</h3>
+<p>Получено от клиента: ${money(s.received)}</p>
+<p>Осталось к оплате: ${s.incomplete?'Не определено':money(Math.max(0,s.clientDebt))}</p>
+<p>Аванс: ${s.incomplete?'Не определён':money(Math.max(0,-s.clientDebt))}</p>
+${s.incomplete?'<p>Некоторые позиции ещё не оценены.</p>':''}
+${totals}
+<button onclick="window.print()">Распечатать</button>
+</body>
+</html>`);
+w.document.close();
+}
+
+function exportReport(internal,all=false){
+const {headers,data,s}=reportData(internal,all);
+const totals=[
+['Общая стоимость для клиента',s.client],
+['Получено от клиента',s.received],
+['Долг клиента',s.incomplete?'Не определён':Math.max(0,s.clientDebt)]
+];
+if(internal){
+totals.push(
+['Наша себестоимость',s.cost],
+['Фактически оплачено',s.paid],
+['Прибыль',s.incomplete?'Не определена':s.profit],
+['Долг поставщикам',s.supplierDebt],
+['Денежный остаток',s.balance]
+);
+}
+const safeCSV=v=>{
+let str=String(v??'');
+if(typeof v==='string'&&/^[\s]*[=+\-@]/.test(str))str="'"+str;
+return '"'+str.replace(/"/g,'""')+'"';
+};
+const csv='\uFEFF'+[headers,...data,[],...totals]
+.map(r=>r.map(safeCSV).join(';')).join('\r\n');
+const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+const url=URL.createObjectURL(blob);
+const a=document.createElement('a');
+a.href=url;
+a.download='FG_GROUP_'+(internal?'internal':'client')+'_'+today()+'.csv';
+a.click();
+setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+db.auth.getSession().then(({data})=>{
+if(data.session)startApp();
+});
 </script>
 </body>
 </html>
