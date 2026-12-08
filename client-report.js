@@ -22,7 +22,7 @@ const rows=reportRows(
 selection.project,
 selection.from,
 selection.to
-);
+).filter(o=>o.project_id!=null);
 
 const expenses=rows.filter(o=>
 o.operation_type==='expense');
@@ -33,31 +33,21 @@ o.operation_type==='income');
 const groups=[
 
 {
-name:'Выполненные работы и материалы',
-short:'Выполнено',
+name:'Фактические расходы по ценам заказчика',
+short:'Фактические расходы',
 color:'#23865b',
 background:'#e8f6ee',
 rows:expenses.filter(o=>
-o.work_status==='completed')
+o.work_status!=='planned')
 },
 
 {
 name:'Запланированные работы и материалы',
-short:'Запланировано',
+short:'В ожидании',
 color:'#a51d1d',
 background:'#ffe2e2',
 rows:expenses.filter(o=>
 o.work_status==='planned')
-},
-
-{
-name:'Позиции без указанного статуса',
-short:'Без статуса',
-color:'#68788c',
-background:'#f3f5f8',
-rows:expenses.filter(o=>
-o.work_status!=='completed'&&
-o.work_status!=='planned')
 }
 
 ];
@@ -68,23 +58,24 @@ g.total=sum(g.rows,'client_amount');
 
 const total=sum(expenses,'client_amount');
 const received=sum(incomes,'paid_amount');
+const spent=groups[0].total;
+const waiting=groups[1].total;
 
 return {
-
 selection,
 groups,
 incomes,
 total,
 received,
+spent,
+waiting,
+clientBalance:round(received-spent),
 balance:round(total-received),
-
 missing:expenses.filter(o=>
 o.client_amount==null).length,
-
 title:selection.project
 ?projectName(selection.project)
 :'Все объекты'
-
 };
 
 }
@@ -97,41 +88,19 @@ return [
 r.received],
 
 ['Потрачено по ценам заказчика',
-r.groups[0].total],
+r.spent],
 
 ['Остаток заказчика',
-round(r.received-r.groups[0].total)],
+r.clientBalance],
 
 ['В ожидании',
-r.groups[1].total],
+r.waiting],
 
 ['Общая стоимость',
 r.total],
 
 [r.balance<0?'Переплата':
 'Осталось получить от заказчика',
-Math.abs(r.balance)]
-
-];
-
-}{
-
-return [
-
-['Выполненные работы и материалы',
-r.groups[0].total],
-
-['Запланированные работы и материалы',
-r.groups[1].total],
-
-['Позиции без указанного статуса',
-r.groups[2].total],
-
-['Общая стоимость',r.total],
-
-['Получено от заказчика',r.received],
-
-[r.balance<0?'Переплата':'Остаток к оплате',
 Math.abs(r.balance)]
 
 ];
@@ -161,8 +130,10 @@ categoryName(o.category_id),
 o.description,
 o.quantity??'',
 o.unit||'',
-o.client_unit_price??'',
-o.client_amount??'Не указана'
+o.client_unit_price==null
+?'':n(o.client_unit_price),
+o.client_amount==null
+?'Не указана':n(o.client_amount)
 
 ])
 
@@ -203,8 +174,11 @@ ${data.slice(1).map(row=>`
 
 <tr>
 
-${row.map(v=>
-'<td>'+esc(v??'')+'</td>'
+${row.map((v,i)=>
+'<td>'+esc(
+i>=6&&typeof v==='number'
+?money(v):v??''
+)+'</td>'
 ).join('')}
 
 </tr>
@@ -399,11 +373,13 @@ ${r.missing?`
 ${clientTotals(r).map((t,i)=>`
 
 <tr style="
-background:${i===1?'#ffe2e2':
-i===0?'#e8f6ee':
+background:${i===3?'#ffe2e2':
+i===2?'#e8f6ee':
 i===5?'#edf1f6':'white'};
 
-color:${i===1?'#a51d1d':'#18263b'};
+color:${i===3||
+(i===2&&r.clientBalance<0)
+?'#a51d1d':'#18263b'};
 ">
 
 <td>${esc(t[0])}</td>
@@ -560,5 +536,7 @@ r.title.replace(/[\\/:*?"<>|]/g,'_')+
 );
 
 };
+
+console.log('FG: новый отчёт заказчика загружен');
 
 })();
