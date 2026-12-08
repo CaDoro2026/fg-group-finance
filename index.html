@@ -187,18 +187,61 @@ async function startApp(){
  el('today').textContent=new Date().toLocaleDateString('ru-RU');
  await loadAll();showPage(currentPage);
 }
+
+/* ИСПРАВЛЕННАЯ ЗАГРУЗКА ДАННЫХ */
 async function loadAll(){
  const tables=[
-  ['projects','projects'],['categories','categories'],['financial_operations','operations'],
-  ['cash_accounts','accounts'],['cash_balances','balances'],['project_budgets','budgets'],
-  ['suppliers','suppliers'],['customers','customers'],['fund_transfers','transfers']
+  ['projects','projects'],
+  ['categories','categories'],
+  ['financial_operations','operations'],
+  ['cash_accounts','accounts'],
+  ['cash_balances','balances'],
+  ['project_budgets','budgets'],
+  ['suppliers','suppliers'],
+  ['customers','customers'],
+  ['fund_transfers','transfers']
  ];
+
  for(const [table,target] of tables){
-  const {data,error}=await db.from(table).select('*').order('id',{ascending:false}).limit(1000);
-  if(error){console.error(table,error);if(target==='balances')balances=[];else window[target]=[]}
-  else window[target]=data||[];
+  let query=db.from(table).select('*').limit(1000);
+
+  if(table!=='cash_balances'){
+    query=query.order('id',{ascending:false});
+  }
+
+  const {data,error}=await query;
+
+  if(error){
+    console.error('Ошибка загрузки '+table+':',error);
+
+    if(target==='projects') projects=[];
+    if(target==='categories') categories=[];
+    if(target==='operations') operations=[];
+    if(target==='accounts') accounts=[];
+    if(target==='balances') balances=[];
+    if(target==='budgets') budgets=[];
+    if(target==='suppliers') suppliers=[];
+    if(target==='customers') customers=[];
+    if(target==='transfers') transfers=[];
+
+    notify('Ошибка загрузки '+table+': '+error.message,'error');
+    continue;
+  }
+
+  const rows=data||[];
+
+  if(target==='projects') projects=rows;
+  if(target==='categories') categories=rows;
+  if(target==='operations') operations=rows;
+  if(target==='accounts') accounts=rows;
+  if(target==='balances') balances=rows;
+  if(target==='budgets') budgets=rows;
+  if(target==='suppliers') suppliers=rows;
+  if(target==='customers') customers=rows;
+  if(target==='transfers') transfers=rows;
  }
 }
+
 function renderPage(page){
  const fn={dashboard:renderDashboard,operations:renderOperations,cash:renderCash,transfers:renderTransfers,budgets:renderBudgets,projects:renderProjects,partners:renderPartners,categories:renderCategories,reports:renderReports};
  fn[page]?.();
@@ -435,4 +478,3 @@ db.auth.getSession().then(({data})=>{if(data.session)startApp()});
 </script>
 </body>
 </html>
-
