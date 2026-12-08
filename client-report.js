@@ -93,6 +93,31 @@ function clientTotals(r){
 
 return [
 
+['Получено от заказчика',
+r.received],
+
+['Потрачено по ценам заказчика',
+r.groups[0].total],
+
+['Остаток заказчика',
+round(r.received-r.groups[0].total)],
+
+['В ожидании',
+r.groups[1].total],
+
+['Общая стоимость',
+r.total],
+
+[r.balance<0?'Переплата':
+'Осталось получить от заказчика',
+Math.abs(r.balance)]
+
+];
+
+}{
+
+return [
+
 ['Выполненные работы и материалы',
 r.groups[0].total],
 
