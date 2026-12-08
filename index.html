@@ -434,7 +434,7 @@ ${money(value)}
 
 function summaryCards(s,{dashboard=false}={}){
 return `<div class="cards">
-${metric(dashboard?'Поступления по объектам':'Поступления',s.received,'green')}
+${dashboard?'':metric('Поступления',s.received,'green')}
 ${metric('Общая стоимость расходов',s.cost)}
 ${metric('Фактически оплачено',s.paid)}
 ${dashboard?'':metric('Остаток денег',s.balance,
@@ -450,8 +450,12 @@ ${metric('Выполненные расходы',s.completed,'green')}
 
 function renderDashboard(){
 const s=summary(operations);
+const receipts=sum(operations.filter(o=>
+o.operation_type==='income'&&o.project_id!=null
+),'paid_amount');
 const {total}=companyCash();
 el('content').innerHTML=`
+<div class="panel">Всего поступило по объектам — <strong class="green">${money(receipts)}</strong></div>
 <section class="panel main-cash">
 <h3>Главная касса FNG Group</h3>
 <a class="cash-balance-link ${total<0?'red':''}"
