@@ -573,12 +573,8 @@ el('content').innerHTML=`
 <h3>Добавить объект</h3>
 <div class="formgrid">
 <div>
-<label>Название объекта</label>
+<label for="newProjectName">Название объекта</label>
 <input id="newProjectName">
-</div>
-<div>
-<label>Описание</label>
-<input id="newProjectDescription">
 </div>
 </div>
 <div class="actions">
@@ -594,17 +590,14 @@ ${projectTable()}
 }
 
 async function saveProject(btn){
-const name=val('newProjectName');
+const name=val('newProjectName').trim();
 if(!name){
 notify('Введите название объекта','error');
 return;
 }
 btn.disabled=true;
 try{
-const {error}=await db.from('projects').insert({
-name:name,
-description:val('newProjectDescription')
-});
+const {error}=await db.from('projects').insert({name});
 if(error)throw error;
 await refresh();
 notify('Объект добавлен');
