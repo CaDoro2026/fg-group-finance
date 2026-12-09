@@ -2193,7 +2193,8 @@ advance:'Выдали под отчёт',
 advance_return:'Возврат подотчётных денег',
 advance_expense:'Расход по отчёту',
 loan:'Получили в долг',
-loan_repayment:'Вернули заём'
+loan_repayment:'Вернули заём',
+deposit:'Выдали депозит'
 };
 
 function cashPersonKey(name){
@@ -2270,7 +2271,7 @@ renderAccountability(name);
 function renderAccountability(person=''){
 const sources=cashEntries.filter(o=>
 person?o.cash_role==='advance'&&cashPersonKey(o.partner_name)===cashPersonKey(person)
-:['advance','loan'].includes(o.cash_role));
+:['advance','loan','deposit'].includes(o.cash_role));
 
 el('content').innerHTML=`
 <div class="panel">
@@ -2282,6 +2283,7 @@ el('content').innerHTML=`
 <option value="advance_return">Возврат подотчётных денег</option>
 <option value="loan">Получили в долг</option>
 <option value="loan_repayment">Вернули заём</option>
+<option value="deposit">Выдали депозит</option>
 </select></div>
 <div id="cashPersonField"><label for="cashPerson">Имя человека</label><input id="cashPerson" list="cashPeopleList" value="${esc(person)}">
 <datalist id="cashPeopleList">${cashPeople().map(p=>`<option value="${esc(p.name)}"></option>`).join('')}</datalist></div>
@@ -2302,7 +2304,10 @@ const linked=[...operations,...cashEntries].filter(o=>same(o.cash_source_id,sour
 return `<div class="panel">
 <h3>${esc(source.partner_name)} · ${cashRoleLabels[source.cash_role]}</h3>
 <p>${esc(source.operation_date)} · ${money(source.paid_amount)} ·
-<strong>Остаток ${money(cashSourceBalance(source))}</strong></p>
+${source.cash_role==='deposit'
+?esc(accountName(source.cash_account_id))
+:`<strong>Остаток ${money(cashSourceBalance(source))}</strong>`}</p>
+${source.cash_role==='deposit'&&source.description!==cashRoleLabels.deposit?`<p>${esc(source.description)}</p>`:''}
 ${linked.length?`<div class="table-wrap"><table>
 <thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Сумма</th></tr></thead>
 <tbody>${linked.map(o=>`<tr><td>${esc(o.operation_date)}</td><td>${cashRoleLabels[o.cash_role]}</td>
@@ -2335,7 +2340,7 @@ if(!person||!date||!(amount>0)||(linked&&amount>cashSourceBalance(source))){
 notify('Проверьте имя, дату и доступный остаток','error');
 return;
 }
-const expense=role==='advance'||role==='loan_repayment';
+const expense=['advance','loan_repayment','deposit'].includes(role);
 button.disabled=true;
 try{
 const {error}=await db.from('financial_operations').insert({
