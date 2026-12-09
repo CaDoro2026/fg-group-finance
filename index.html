@@ -389,6 +389,7 @@ reports:'Отчёты Excel'
 };
 
 function showPage(page){
+editingCashEntryId=null;
 currentPage=page;
 editingOperation=null;
 editingTransfer=null;
@@ -2269,14 +2270,16 @@ showPage('accountability');
 renderAccountability(name);
 }
 
+let editingCashEntryId=null;
+
 function renderAccountability(person=''){
 const sources=cashEntries.filter(o=>
 person?o.cash_role==='advance'&&cashPersonKey(o.partner_name)===cashPersonKey(person)
 :['advance','loan','deposit'].includes(o.cash_role));
 
 el('content').innerHTML=`
-<div class="panel">
-<h3>${person?'Выдать под отчёт: '+esc(person):'Новая операция'}</h3>
+<div class="panel" id="cash-entry-form" data-person="${esc(person)}">
+<h3 id="cash-entry-title">${person?'Выдать под отчёт: '+esc(person):'Новая операция'}</h3>
 <div class="formgrid">
 <div><label for="cashRole">Вид операции</label>
 <select id="cashRole" onchange="accountabilityRoleChanged()">
@@ -2297,7 +2300,10 @@ el('content').innerHTML=`
 ${cashAccountField('cashEntryAccount','cashEntryMethod')}
 <div><label for="cashEntryComment">Комментарий</label><input id="cashEntryComment"></div>
 </div>
-<div class="actions"><button class="gold" onclick="saveCashEntry(this)">Сохранить</button></div>
+<div class="actions">
+<button class="gold" id="cash-entry-save" onclick="saveCashEntry(this)">Сохранить</button>
+<button class="light hidden" id="cash-entry-cancel" onclick="cancelCashEntryEdit()">Отмена</button>
+</div>
 <p>Расходы из выданных денег внесите по объектам. В поле «Источник оплаты расхода» выберите выдачу мастеру.</p>
 </div>
 ${sources.map(source=>{
@@ -2308,6 +2314,8 @@ return `<div class="panel">
 ${source.cash_role==='deposit'
 ?esc(accountName(source.cash_account_id))
 :`<strong>Остаток ${money(cashSourceBalance(source))}</strong>`}</p>
+<div class="actions"><button class="light" data-entry-id="${esc(source.id)}"
+onclick="editCashEntry(this.dataset.entryId)">Редактировать</button></div>
 ${source.cash_role==='deposit'&&source.description!==cashRoleLabels.deposit?`<p>${esc(source.description)}</p>`:''}
 ${linked.length?`<div class="table-wrap"><table>
 <thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Сумма</th></tr></thead>
@@ -2317,6 +2325,32 @@ ${linked.length?`<div class="table-wrap"><table>
 </div>`;
 }).join('')}`;
 syncCashAccount('cashEntryAccount');
+}
+
+function editCashEntry(id){
+const entry=cashEntries.find(o=>same(o.id,id)&&['advance','loan','deposit'].includes(o.cash_role));
+if(!entry)return;
+editingCashEntryId=entry.id;
+el('cash-entry-title').textContent='Редактирование: '+cashRoleLabels[entry.cash_role];
+el('cash-entry-save').textContent='Сохранить изменения';
+el('cash-entry-cancel').classList.remove('hidden');
+el('cashRole').value=entry.cash_role;
+el('cashRole').disabled=true;
+accountabilityRoleChanged();
+el('cashPerson').value=entry.partner_name??'';
+el('cashEntryDate').value=entry.operation_date??'';
+el('cashEntryAmount').value=entry.paid_amount;
+el('cashEntryMethod').value=entry.payment_method??'';
+el('cashEntryComment').value=entry.description===cashRoleLabels[entry.cash_role]?'':entry.description??'';
+syncCashAccount('cashEntryAccount',String(entry.cash_account_id??''));
+el('cash-entry-form').scrollIntoView({block:'start'});
+el('cashEntryDate').focus();
+}
+
+function cancelCashEntryEdit(){
+const person=el('cash-entry-form').dataset.person;
+editingCashEntryId=null;
+renderAccountability(person);
 }
 
 function accountabilityRoleChanged(){
@@ -2329,6 +2363,7 @@ cashSourceOptions(role==='loan_repayment'?'loan':'advance');
 }
 
 async function saveCashEntry(button){
+const existing=cashEntries.find(o=>same(o.id,editingCashEntryId));
 const role=val('cashRole');
 const linked=role==='advance_return'||role==='loan_repayment';
 const source=cashEntries.find(o=>same(o.id,val('cashSource')));
@@ -2336,7 +2371,9 @@ const person=linked?source?.partner_name:val('cashPerson').trim();
 const amount=round(n(val('cashEntryAmount')));
 const date=val('cashEntryDate');
 const cashAccount=val('cashEntryAccount');
-if(!cashAccount){notify('Выберите кассовый счёт','error');return;}
+const legacyUnassigned=existing&&existing.cash_account_id==null&&
+existing.payment_method===val('cashEntryMethod')&&role!=='deposit';
+if(!cashAccount&&!legacyUnassigned){notify('Выберите кассовый счёт','error');return;}
 if(!person||!date||!(amount>0)||(linked&&amount>cashSourceBalance(source))){
 notify('Проверьте имя, дату и доступный остаток','error');
 return;
@@ -2344,15 +2381,21 @@ return;
 const expense=['advance','loan_repayment','deposit'].includes(role);
 button.disabled=true;
 try{
-const {error}=await db.from('financial_operations').insert({
-operation_type:expense?'expense':'income',
-project_id:null,
+const fields={
 description:val('cashEntryComment').trim()||cashRoleLabels[role],
 partner_name:person,
 operation_date:date,
 amount,paid_amount:amount,
 payment_method:val('cashEntryMethod'),
-cash_account_id:cashAccount,
+cash_account_id:cashAccount||null
+};
+const table=db.from('financial_operations');
+const {error}=existing
+?await table.update(fields).eq('id',existing.id).eq('cash_role',existing.cash_role).select('id').single()
+:await table.insert({
+...fields,
+operation_type:expense?'expense':'income',
+project_id:null,
 payment_status:'Оплачено',
 quantity:expense?1:null,
 expense_kind:expense?'other':null,
@@ -2361,8 +2404,9 @@ cash_role:role,
 cash_source_id:linked?String(source.id):null
 });
 if(error)throw error;
+editingCashEntryId=null;
 await refresh();
-notify('Операция сохранена');
+notify(existing?'Изменения сохранены':'Операция сохранена');
 }catch(e){
 notify(e.message,'error');
 }finally{
