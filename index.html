@@ -105,6 +105,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <div class="subtitle">FINANCE CONTROL</div>
 <div class="nav">
 <button data-page="dashboard" onclick="showPage('dashboard')">Главная панель</button>
+<button data-page="inventory" onclick="showPage('inventory')">Склад</button>
 <button data-page="purchases" onclick="showPage('purchases')">Закупки</button>
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
 <button data-page="operations" onclick="showPage('operations')">Доходы и расходы</button>
@@ -309,13 +310,15 @@ start+=1000;
 return result;
 }
 
+let inventoryMovements=[];
+
 async function loadAll(){
 loadErrors=[];
 [
 projects,categories,operations,
 accounts,balances,suppliers,
 customers,budgets,transfers,
-documents,legacyDocuments
+documents,legacyDocuments,inventoryMovements
 ]=await Promise.all([
 readTable('projects'),
 readTable('categories'),
@@ -327,7 +330,8 @@ readTable('customers'),
 readTable('project_budgets'),
 readTable('fund_transfers'),
 readTable('operation_documents'),
-readTable('documents')
+readTable('documents'),
+readTable('project_inventory_movements')
 ]);
 cashEntries=operations.filter(o=>o.purchase_is_payment||(o.cash_role&&o.cash_role!=='advance_expense'));
 operations=operations.filter(o=>!o.purchase_is_payment&&(!o.cash_role||o.cash_role==='advance_expense'));
@@ -381,6 +385,7 @@ const pageNames={
 dashboard:'Главная панель',
 projects:'Объекты / проекты',
 purchases:'Закупки',
+inventory:'Склад',
 operations:'Доходы и расходы',
 cash:'Кассы и остатки',
 transfers:'Переводы между кассами',
@@ -421,6 +426,7 @@ else renderProjectDetail();
 break;
 case 'operations':renderOperations();break;
 case 'purchases':renderPurchases();break;
+case 'inventory':renderInventory();break;
 case 'cash':renderCash();break;
 case 'transfers':renderTransfers();break;
 case 'accountability':renderAccountability();break;
@@ -640,6 +646,147 @@ row.querySelector('[data-line-total]').textContent=money(amount);
 total+=amount;
 }
 el('purchase-total').textContent=money(round(total));
+}
+
+const stockLabels={opening:'Начальный остаток',receipt:'Приёмка по счёту',use:'Списание'};
+
+function stockBalances(rows){
+const result=new Map();
+for(const row of rows){
+const key=JSON.stringify([String(row.project_id),row.product.trim().toLocaleLowerCase('ru'),row.unit.trim().toLocaleLowerCase('ru')]);
+const item=result.get(key)??{project:row.project_id,product:row.product,unit:row.unit,thousandths:0,key};
+item.thousandths+=Math.round(n(row.quantity)*1000)*(row.movement_type==='use'?-1:1);
+result.set(key,item);
+}
+return [...result.values()];
+}
+
+function stockQuantity(amount){
+return amount.toLocaleString('ru-RU',{maximumFractionDigits:3});
+}
+
+function renderInventory(){
+const stock=stockBalances(inventoryMovements);
+const received=new Map();
+for(const movement of inventoryMovements.filter(o=>o.purchase_line_id!=null)){
+const id=String(movement.purchase_line_id);
+received.set(id,(received.get(id)||0)+Math.round(n(movement.quantity)*1000));
+}
+const arrivals=operations.filter(o=>o.purchase_batch_id&&o.project_id!=null).map(o=>({
+line:o,available:(Math.round(n(o.quantity)*1000)-(received.get(String(o.id))||0))/1000
+})).filter(o=>o.available>0);
+el('content').innerHTML=`
+<section class="panel">
+<h3>Остатки товаров на объектах</h3>
+<div class="formgrid">
+<div><label for="stock-filter-project">Объект</label><select id="stock-filter-project" onchange="filterInventory()">
+<option value="">Все объекты</option>${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
+<div><label for="stock-filter-product">Товар</label><input id="stock-filter-product" type="search" oninput="filterInventory()"></div>
+</div>
+<div class="table-wrap"><table>
+<thead><tr><th>Объект</th><th>Товар</th><th>Ед.</th><th>Остаток</th></tr></thead>
+<tbody id="stock-balances">${stock.filter(o=>o.thousandths!==0).map(o=>`<tr data-stock-project="${esc(o.project)}" data-stock-product="${esc(o.product)}">
+<td>${esc(projectName(o.project))}</td><td>${esc(o.product)}</td><td>${esc(o.unit)}</td>
+<td class="${o.thousandths<0?'red':'green'}"><strong>${stockQuantity(o.thousandths/1000)}</strong></td></tr>`).join('')}
+<tr id="stock-empty" hidden><td colspan="4">Нет остатков по этому фильтру</td></tr>
+</tbody></table></div>
+</section>
+<section class="panel">
+<h3>Движение товара</h3>
+<form class="formgrid" id="stock-entry" onsubmit="event.preventDefault();saveInventoryMovement(this)">
+<div><label for="stock-kind">Операция</label><select id="stock-kind" onchange="inventoryKindChanged()">
+<option value="receipt">Приёмка по счёту</option><option value="use">Списание на объекте</option>
+<option value="opening">Начальный остаток</option></select></div>
+<div><label for="stock-date">Дата</label><input id="stock-date" type="date" value="${today()}" required></div>
+<div id="stock-invoice-field" class="full"><label for="stock-invoice">Товар из счёта</label>
+<select id="stock-invoice" onchange="inventoryKindChanged()">
+<option value="">${arrivals.length?'Выберите позицию':'Нет открытых позиций закупок'}</option>
+${arrivals.map(({line:o,available})=>`<option value="${esc(o.id)}" data-available="${available}">
+${esc(o.description)} · ${esc(projectName(o.project_id))} · ${esc(o.partner_name||'')}
+${o.document_number?' · № '+esc(o.document_number):''} · принять до ${stockQuantity(available)} ${esc(o.unit)}
+</option>`).join('')}</select></div>
+<div id="stock-use-field" class="full hidden"><label for="stock-use">Товар и объект</label>
+<select id="stock-use" onchange="inventoryKindChanged()"><option value="">Выберите остаток</option>
+${stock.filter(o=>o.thousandths>0).map(o=>`<option value="${esc(o.key)}" data-available="${o.thousandths/1000}">
+${esc(o.product)} · ${esc(projectName(o.project))} · ${stockQuantity(o.thousandths/1000)} ${esc(o.unit)}
+</option>`).join('')}</select></div>
+<div id="stock-opening-field" class="full formgrid hidden">
+<div><label for="stock-project">Объект</label><select id="stock-project">${projectOptions(null)}</select></div>
+<div><label for="stock-product">Товар</label><input id="stock-product"></div>
+<div><label for="stock-unit">Единица измерения</label><input id="stock-unit" value="шт."></div>
+</div>
+<div><label for="stock-amount">Количество</label><input id="stock-amount" type="number" min="0.001" step="0.001" required></div>
+<div><label for="stock-comment">Комментарий</label><input id="stock-comment"></div>
+<div class="actions full"><button class="gold" type="submit">Сохранить движение</button></div>
+</form>
+</section>
+<section class="panel">
+<h3>История движений</h3>
+<div class="table-wrap"><table><thead>
+<tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Товар</th><th>Количество</th><th>Комментарий</th></tr>
+</thead><tbody>
+${inventoryMovements.slice().reverse().map(o=>`<tr><td>${esc(o.movement_date)}</td><td>${stockLabels[o.movement_type]}</td>
+<td>${esc(projectName(o.project_id))}</td><td>${esc(o.product)}</td>
+<td>${o.movement_type==='use'?'−':'+'}${stockQuantity(n(o.quantity))} ${esc(o.unit)}</td>
+<td>${esc(o.comment??'')}</td></tr>`).join('')||'<tr><td colspan="6">Движений пока нет</td></tr>'}
+</tbody></table></div>
+</section>`;
+inventoryKindChanged();
+filterInventory();
+}
+
+function filterInventory(){
+const project=val('stock-filter-project');
+const search=val('stock-filter-product').trim().toLocaleLowerCase('ru');
+let count=0;
+for(const row of el('stock-balances').querySelectorAll('[data-stock-project]')){
+row.hidden=Boolean((project&&row.dataset.stockProject!==project)||
+!row.dataset.stockProduct.toLocaleLowerCase('ru').includes(search));
+if(!row.hidden)count++;
+}
+el('stock-empty').hidden=count!==0;
+}
+
+function inventoryKindChanged(){
+const kind=val('stock-kind');
+el('stock-invoice-field').classList.toggle('hidden',kind!=='receipt');
+el('stock-use-field').classList.toggle('hidden',kind!=='use');
+el('stock-opening-field').classList.toggle('hidden',kind!=='opening');
+const option=kind==='opening'?null:el(kind==='receipt'?'stock-invoice':'stock-use').selectedOptions[0];
+const amount=el('stock-amount');
+if(option?.dataset.available)amount.max=option.dataset.available;
+else amount.removeAttribute('max');
+}
+
+async function saveInventoryMovement(form){
+const kind=val('stock-kind');
+const quantity=n(val('stock-amount'));
+const date=val('stock-date');
+const selected=kind==='use'?stockBalances(inventoryMovements).find(o=>o.key===val('stock-use')):null;
+const project=kind==='opening'?val('stock-project'):selected?.project;
+const product=kind==='opening'?val('stock-product').trim():selected?.product;
+const unit=kind==='opening'?val('stock-unit').trim():selected?.unit;
+const purchase=kind==='receipt'?val('stock-invoice'):null;
+if(quantity<=0||!date||(kind==='receipt'?!purchase:!project||!product||!unit)){
+notify('Проверьте товар, объект, дату и количество','error');
+return;
+}
+const button=form.querySelector('button[type="submit"]');
+button.disabled=true;
+try{
+const {error}=await db.from('project_inventory_movements').insert({
+movement_type:kind,movement_date:date,quantity,purchase_line_id:purchase,
+project_id:project||null,product:product||null,unit:unit||null,
+comment:val('stock-comment').trim()||null
+});
+if(error)throw error;
+await refresh();
+notify('Движение товара сохранено');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
 }
 
 function renderPurchases(){
@@ -4213,19 +4360,60 @@ for(const [receipt,amount] of totals)receipt.advances.push([issue.person,amount]
 return Array.from(receipts.values()).reverse();
 }
 
+function receiptTraceFilterForm(label,choices,placeholder){
+return `<form class="formgrid" oninput="filterReceiptTrace(this)" onsubmit="event.preventDefault()">
+<div><label>Дата с<input type="date" name="from"></label></div>
+<div><label>Дата по<input type="date" name="to"></label></div>
+<div><label>${esc(label.charAt(0).toLocaleUpperCase('ru')+label.slice(1))}
+<select name="choice"><option value="">Все</option>
+${[...new Set(choices)].sort((a,b)=>a.localeCompare(b,'ru')).map(value=>
+`<option value="${esc(value)}">${esc(value)}</option>`).join('')}
+</select></label></div>
+<div><label>Поиск<input type="search" name="query" placeholder="${esc(placeholder)}"></label></div>
+<div class="actions full">
+<button type="button" class="light" onclick="this.form.reset();filterReceiptTrace(this.form)">Сбросить</button>
+<span class="muted" data-trace-count role="status"></span>
+</div>
+</form>`;
+}
+
+function filterReceiptTrace(form){
+const get=name=>form.elements.namedItem(name).value.trim();
+const from=get('from'),to=get('to'),choice=get('choice');
+const normalize=value=>value.toLocaleLowerCase('ru').replace(/\s/g,'').replace(/,/g,'.');
+const query=normalize(get('query'));
+const scope=form.closest('[data-trace-scope]')??el('receipt-trace-content');
+const rows=scope.querySelectorAll(scope.id==='receipt-trace-content'?':scope > [data-trace-row]':'tr[data-trace-row]');
+let count=0;
+for(const row of rows){
+const data=row.dataset;
+row.hidden=Boolean((from&&data.date<from)||(to&&data.date>to)||
+(choice&&data.choice!==choice)||!normalize(data.search).includes(query));
+if(!row.hidden)count++;
+}
+scope.querySelector(':scope > [data-trace-empty]').hidden=count!==0;
+form.querySelector('[data-trace-count]').textContent='Показано: '+count+' из '+rows.length;
+}
+
 function renderReceiptTracePanel(){
 el('content').insertAdjacentHTML('afterbegin',`
 <section class="panel" id="receipt-trace-panel" tabindex="-1">
 <h3>Как использовано каждое поступление</h3>
 <p class="muted">Справочная разбивка. В каждой кассе сначала учитываются самые ранние поступления. Операции без кассового счёта нельзя надёжно привязать к поступлению.</p>
+<div id="receipt-trace-filters"></div>
 <div id="receipt-trace-content"></div>
 </section>`);
 const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries]});
 const readable=value=>money(value/100);
+el('receipt-trace-filters').innerHTML=traced.length?receiptTraceFilterForm(
+'касса поступления',traced.map(r=>r.account||'Касса не указана'),'Поиск по сумме, плательщику и описанию'
+):'';
 el('receipt-trace-content').innerHTML=traced.map(receipt=>{
 const stored=receipt.cash.reduce((total,[,amount])=>total+amount,0);
 const pending=receipt.advances.reduce((total,[,amount])=>total+amount,0);
-return `<details class="panel">
+return `<details class="panel" data-trace-row data-date="${esc(receipt.date)}"
+data-choice="${esc(receipt.account||'Касса не указана')}"
+data-search="${esc([receipt.person,receipt.description,receipt.account,readable(receipt.amount)].join(' '))}">
 <summary><strong>${readable(receipt.amount)}</strong> · ${esc(receipt.date)} ·
 ${esc(receipt.person||receipt.description||'Поступление')} · ${esc(receipt.account||'Касса не указана')}</summary>
 <p>В кассах <strong>${readable(stored)}</strong> · Потрачено <strong>${readable(receipt.spent)}</strong> ·
@@ -4235,14 +4423,21 @@ ${receipt.cash.length||receipt.advances.length?`<ul>${[
 ...receipt.cash.map(([name,amount])=>[name,amount]),
 ...receipt.advances.map(([name,amount])=>['Под отчётом: '+(name||'—'),amount])
 ].map(([name,amount])=>`<li>${esc(name||'—')} — ${readable(amount)}</li>`).join('')}</ul>`:''}
-${receipt.entries.length?`<div class="table-wrap"><table>
+${receipt.entries.length?`<div data-trace-scope>
+${receiptTraceFilterForm('вид операции',receipt.entries.map(e=>e.kind),'Поиск по объекту, кассе, описанию и сумме')}
+<div class="table-wrap"><table>
 <thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Откуда</th><th>Куда / кому</th><th>Сумма</th></tr></thead>
-<tbody>${receipt.entries.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.kind)}</td>
+<tbody>${receipt.entries.map(e=>`<tr data-trace-row data-date="${esc(e.date)}"
+data-choice="${esc(e.kind)}" data-search="${esc([projectName(e.project),e.description,e.from,e.to,readable(e.amount)].join(' '))}"><td>${esc(e.date)}</td><td>${esc(e.kind)}</td>
 <td>${esc(projectName(e.project))}</td><td>${esc(e.description)}</td><td>${esc(e.from||'—')}</td>
 <td>${esc(e.to||'—')}</td><td>${readable(e.amount)}</td></tr>`).join('')}</tbody>
-</table></div>`:'<p>По этому поступлению пока нет связанных расходов или переводов.</p>'}
+</table></div>
+<p class="muted" data-trace-empty hidden>По этим фильтрам операций нет.</p>
+</div>`:'<p>По этому поступлению пока нет связанных расходов или переводов.</p>'}
 </details>`;
 }).join('')||'<p>Нет поступлений.</p>';
+if(traced.length)el('receipt-trace-content').insertAdjacentHTML('beforeend',
+'<p class="muted" data-trace-empty hidden>По этим фильтрам поступлений нет.</p>');
 }
 
 function openReceiptTrace(){
