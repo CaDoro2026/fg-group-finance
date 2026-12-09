@@ -832,12 +832,21 @@ el('content').innerHTML=`
 <section class="panel">
 <h3>Новый счёт поставщика</h3>
 <p class="muted">Укажите склад объекта в каждой строке. Товар появится в остатках после приёмки.</p>
-<p><strong>Купили в долг.</strong> После сохранения счёта откройте его, чтобы добавить график платежей или оплатить с кассы.</p>
+
 <div class="formgrid">
 <div><label for="purchase-supplier">Поставщик</label><input id="purchase-supplier" list="purchase-suppliers">
 <datalist id="purchase-suppliers">${suppliers.map(o=>`<option value="${esc(o.name)}"></option>`).join('')}</datalist></div>
 <div><label for="purchase-date">Дата счёта</label><input type="date" id="purchase-date" value="${today()}"></div>
 <div><label for="purchase-number">Номер счёта</label><input id="purchase-number"></div>
+<div><label for="purchase-payment-mode">Оплата покупки</label>
+<select id="purchase-payment-mode" onchange="purchasePaymentModeChanged()">
+<option value="">Выберите вариант</option><option value="paid">Оплатили</option><option value="debt">В долг</option>
+</select></div>
+<div class="full formgrid hidden" id="purchase-paid-fields">
+<div><label for="purchase-paid-date">Дата оплаты</label><input id="purchase-paid-date" type="date" value="${today()}"></div>
+<div><label for="purchase-paid-account">С какой кассы оплатили</label>
+<select id="purchase-paid-account">${accountOptions()}</select></div>
+</div>
 </div>
 <div class="table-wrap"><table>
 <thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Цена, AZN</th><th>Склад объекта</th><th>Сумма</th><th></th></tr></thead>
@@ -899,11 +908,26 @@ ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" 
 </section>`;
 }
 
+function purchasePaymentModeChanged(){
+el('purchase-paid-fields').classList.toggle('hidden',val('purchase-payment-mode')!=='paid');
+}
+
 async function savePurchase(button){
 const supplier=val('purchase-supplier').trim();
 const date=val('purchase-date');
 const number=val('purchase-number').trim();
-const batch=crypto.randomUUID();
+const mode=val('purchase-payment-mode');
+const account=val('purchase-paid-account');
+const paymentDate=val('purchase-paid-date');
+if(!['paid','debt'].includes(mode)){
+notify('Выберите «Оплатили» или «В долг»','error');
+return;
+}
+if(mode==='paid'&&(!account||!paymentDate)){
+notify('Укажите кассу и дату фактической оплаты','error');
+return;
+}
+const batch=button.dataset.purchaseBatch||crypto.randomUUID();
 const rows=Array.from(el('purchase-lines').rows,row=>{
 const read=field=>row.querySelector('[data-field="'+field+'"]').value.trim();
 const quantity=n(read('quantity'));
@@ -924,12 +948,18 @@ supplier.toLocaleLowerCase('ru')&&o.document_number===number)){
 notify('Счёт этого поставщика с таким номером уже сохранён','error');
 return;
 }
+button.dataset.purchaseBatch=batch;
 button.disabled=true;
 try{
-const {error}=await db.from('financial_operations').insert(rows);
+const {error}=mode==='paid'
+?await db.rpc('create_paid_purchase',{
+p_batch:batch,p_supplier:supplier,p_invoice_date:date,p_number:number||null,
+p_payment_date:paymentDate,p_account:account,p_items:rows
+})
+:await db.from('financial_operations').insert(rows);
 if(error)throw error;
 await refresh();
-notify('Счёт сохранён');
+notify(mode==='paid'?'Счёт и оплата сохранены':'Счёт сохранён в долг');
 }catch(e){
 notify(e.message,'error');
 }finally{
