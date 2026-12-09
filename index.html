@@ -1936,18 +1936,12 @@ el('content').innerHTML=`
 <div class="panel">
 <h3>Все финансовые операции</h3>
 <form class="formgrid" id="operation-list-filters" oninput="filterOperationList()" onsubmit="event.preventDefault()">
-<div><label for="operation-list-type">Показать операции</label>
-<select id="operation-list-type">
-<option value="">Все операции</option><option value="expense">Только расходы</option>
-<option value="income">Только доходы</option></select></div>
+
+<details class="full"><summary>Дополнительные фильтры</summary><div class="formgrid">
 <div><label for="operation-filter-from">Дата с</label>
 <input id="operation-filter-from" type="date"></div>
 <div><label for="operation-filter-to">Дата по</label>
 <input id="operation-filter-to" type="date"></div>
-<div><label for="operation-filter-project">Объект</label>
-<input id="operation-filter-project" type="search"></div>
-<div><label for="operation-filter-category">Категория</label>
-<input id="operation-filter-category" type="search"></div>
 <div><label for="operation-filter-description">Описание</label>
 <input id="operation-filter-description" type="search"></div>
 <div><label for="operation-filter-partner">Поставщик / заказчик</label>
@@ -1958,6 +1952,7 @@ el('content').innerHTML=`
 <input id="operation-filter-paid" type="text" inputmode="decimal"></div>
 <div><label for="operation-filter-status">Статус исполнения</label>
 <input id="operation-filter-status" type="search"></div>
+</div></details>
 <div class="actions full">
 <button type="button" class="light" onclick="el('operation-list-filters').reset();filterOperationList()">Сбросить фильтры</button>
 <a class="project-link" href="#operation-entry">Добавить доход или расход</a>
@@ -1971,9 +1966,23 @@ el('content').innerHTML=`
 <thead>
 <tr>
 <th>Дата</th>
-<th>Объект</th>
-<th>Тип</th>
-<th>Категория</th>
+<th scope="col"><label for="operation-filter-project">Объект</label>
+<select id="operation-filter-project" form="operation-list-filters" onchange="filterOperationList()">
+<option value="">Все</option><option value="none">Без объекта</option>
+${projects.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</option>`).join('')}
+</select></th>
+<th scope="col"><label for="operation-list-type">Тип</label>
+<select id="operation-list-type" form="operation-list-filters" onchange="filterOperationList()">
+<option value="">Все операции</option>
+<option value="expense" selected>Все расходы</option>
+<option value="office">Офисные расходы</option>
+<option value="non-office">Расходы вне офиса</option>
+<option value="income">Только доходы</option></select></th>
+<th scope="col"><label for="operation-filter-category">Категория</label>
+<select id="operation-filter-category" form="operation-list-filters" onchange="filterOperationList()">
+<option value="">Все</option><option value="none">Без категории</option>
+${categories.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</option>`).join('')}
+</select></th>
 <th>Описание</th>
 <th>Поставщик / заказчик</th>
 <th>Сумма</th>
@@ -1989,7 +1998,10 @@ el('content').innerHTML=`
 ${rows.map(o=>`
 
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
-data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}">
+data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
+data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
+data-category="${o.category_id==null?'none':'id:'+esc(o.category_id)}"
+data-office="${projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис'}">
 
 <td>${esc(o.operation_date)}</td>
 
@@ -2057,9 +2069,12 @@ ${operationForm(false)}
 </div>`;
 
 operationType();
+filterOperationList();
 }
 function filterOperationList(){
 const type=val('operation-list-type');
+const project=val('operation-filter-project');
+const category=val('operation-filter-category');
 const filter=key=>val('operation-filter-'+key).trim().toLocaleLowerCase('ru');
 const from=filter('from');
 const to=filter('to');
@@ -2070,13 +2085,18 @@ if([amount,paid].some(value=>value&&!Number.isFinite(Number(value)))){
 status.textContent='Введите сумму числом, например 646,00.';
 return;
 }
-const textFilters=[['project',1],['category',3],['description',4],['partner',5],['status',8]]
+const textFilters=[['description',4],['partner',5],['status',8]]
 .map(([key,index])=>[filter(key),index]);
 const rows=el('operation-list-rows').querySelectorAll('[data-operation-type]');
 let count=0;
 for(const row of rows){
 const date=row.cells[0].textContent.trim();
-const matches=(!type||row.dataset.operationType===type)&&
+const {operationType,office}=row.dataset;
+const matchesType=type==='office'||type==='non-office'
+?operationType==='expense'&&(office==='true')===(type==='office')
+:!type||operationType===type;
+const matches=matchesType&&
+(!project||row.dataset.project===project)&&(!category||row.dataset.category===category)&&
 (!from||date>=from)&&(!to||date<=to)&&
 (!amount||Number(row.dataset.amount)===Number(amount))&&
 (!paid||Number(row.dataset.paid)===Number(paid))&&
