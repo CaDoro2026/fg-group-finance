@@ -527,6 +527,7 @@ el('content').innerHTML=`
 <div class="cash-balance-link">${money(allReceipts)}</div>
 <p>Всего поступило во все кассы</p>
 <button type="button" class="light" onclick="showPage('cash')">Открыть остатки касс</button>
+<button type="button" class="light" onclick="openCashFlowReport()">Отчёт о движении денег</button>
 </section>
 <div class="cards">
 ${['FNG Group','Дизайн','Строительство','Мебель'].map(departmentCashCard).join('')}
@@ -3788,7 +3789,7 @@ return true;
 
 function renderStatementPanel(){
 el('content').insertAdjacentHTML('afterbegin',`
-<section class="panel">
+<section class="panel" id="cash-flow-reports" tabindex="-1">
 <h3>Выписки Excel</h3>
 <div class="formgrid">
 <div><label for="statement-from">Дата с</label><input type="date" id="statement-from"></div>
@@ -3796,6 +3797,7 @@ el('content').insertAdjacentHTML('afterbegin',`
 </div>
 <p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
 <div class="actions">
+<button class="gold" id="cash-flow-export" onclick="exportStatement('cashflow')">Движение денег</button>
 <button class="gold" onclick="exportStatement('deposits')">Депозиты</button>
 <button class="gold" onclick="exportStatement('office')">Расходы офиса</button>
 <button class="gold" onclick="exportStatement('salary')">Зарплата</button>
@@ -3805,6 +3807,62 @@ el('content').insertAdjacentHTML('afterbegin',`
 </section>`);
 }
 
+function openCashFlowReport(){
+showPage('reports');
+el('cash-flow-export').focus({preventScroll:true});
+el('cash-flow-reports').scrollIntoView({block:'start'});
+}
+
+function cashFlowStatement(from,to){
+const {opening,rows}=companyCash();
+const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
+const movements=[];
+let before=opening;
+for(const operation of rows){
+const date=operation.operation_date||'';
+const income=operation.operation_type==='income';
+const amount=n(operation.paid_amount);
+if(from&&date&&date<from)before+=income?amount:-amount;
+if(!inPeriod(date))continue;
+const account=operation.cash_account_id==null?'Касса не указана':accountName(operation.cash_account_id);
+movements.push([
+date,cashMovementLabel(operation),projectName(operation.project_id),
+operation.partner_name,operation.description,
+income?'':account,income?account:'',
+income?amount:0,income?0:amount,0
+]);
+}
+for(const transfer of transfers){
+if(!inPeriod(transfer.transfer_date||''))continue;
+movements.push([
+transfer.transfer_date,'Перевод между кассами','','',transfer.comment,
+accountName(transfer.from_account_id),accountName(transfer.to_account_id),0,0,n(transfer.amount)
+]);
+}
+movements.sort((a,b)=>String(a[0]??'').localeCompare(String(b[0]??'')));
+const [received,spent,moved]=[7,8,9].map(i=>round(movements.reduce((total,row)=>total+row[i],0)));
+return {
+title:'Движение денег',
+headings:['Дата','Операция','Объект','От кого / кому','Описание','Из кассы','В кассу',
+'Приход, AZN','Расход, AZN','Внутренний перевод, AZN'],
+rows:movements,
+totals:['Итого','','','','','','',received,spent,moved],
+summary:[
+['Показатель','Сумма, AZN'],
+['Остаток на начало',round(before)],
+['Приход',received],
+['Расход',spent],
+['Остаток на конец',round(before+received-spent)],
+['Внутренние переводы',moved],
+[],
+['Период с',from||'Без ограничения'],
+['Период по',to||'Без ограничения'],
+['Внутренние переводы не меняют общий остаток.'],
+['Операции без указанной кассы входят в общий итог.']
+]
+};
+}
+
 function statementData(kind,from,to){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
@@ -3812,6 +3870,7 @@ const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.
 .sort(byDate('operation_date'));
 
 switch(kind){
+case 'cashflow':return cashFlowStatement(from,to);
 case 'deposits':{
 const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
 return {
@@ -3885,12 +3944,13 @@ return;
 
 const statement=statementData(kind,from,to);
 if(!statement)return;
-if(!statement.rows.length){
+if(!statement.rows.length&&!statement.summary){
 notify('За выбранный период записей нет');
 return;
 }
 const workbook=XLSX.utils.book_new();
 addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
+if(statement.summary)addExcelSheet(workbook,'Итоги периода',statement.summary);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
 XLSX.writeFile(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx');
 }
