@@ -388,7 +388,10 @@ documents:'Чеки и накладные',
 reports:'Отчёты Excel'
 };
 
-function showPage(page){
+let activeCashDepartment='';
+
+function showPage(page,cashDepartment=''){
+activeCashDepartment=cashDepartment;
 editingCashEntryId=null;
 currentPage=page;
 editingOperation=null;
@@ -496,20 +499,28 @@ return `<button type="button" class="card card-link" onclick="showPage('accounta
 <small>${label}</small><div class="value">${money(total)}</div></button>`;
 }
 
-function departmentCashCard(name){
+function departmentCashAccounts(name){
 const keys=name==='FNG Group'
 ?['fng group','fg group','центральная касса fg group','центральная касса fng group']
 :[name.toLocaleLowerCase('ru')];
-const matching=accounts.filter(account=>{
+return accounts.filter(account=>{
 const title=String(account.name??'').trim().toLocaleLowerCase('ru');
 return keys.some(key=>title===key||title.startsWith(key+' — '));
 });
+}
+
+function departmentCashBalance(matching){
 const entries=matching.map(account=>balances.find(row=>same(row.account_id,account.id)));
-const amount=entries.length&&entries.every(row=>row?.balance!=null)
-?money(sum(entries,'balance'))
-:'Остаток недоступен';
-return `<div class="card"><small>${esc(name)}</small>
-<div class="value">${esc(amount)}</div></div>`;
+return entries.length&&entries.every(row=>row?.balance!=null)?sum(entries,'balance'):null;
+}
+
+function departmentCashCard(name){
+const amount=departmentCashBalance(departmentCashAccounts(name));
+return `<button type="button" class="card card-link" data-department="${esc(name)}"
+onclick="openCashBreakdown(event,this.dataset.department)">
+<small>${esc(name)}</small>
+<div class="value ${amount<0?'red':''}">${amount===null?'Остаток недоступен':money(amount)}</div>
+</button>`;
 }
 
 function renderDashboard(){
@@ -2414,16 +2425,16 @@ button.disabled=false;
 }
 }
 
-function openCashBreakdown(event){
+function openCashBreakdown(event,department=''){
 event.preventDefault();
-showPage('cash');
+showPage('cash',department);
 const section=el('cash-breakdown');
 section.focus({preventScroll:true});
 section.scrollIntoView({block:'start'});
 }
 
 function cashMovementLabel(o){
-return cashRoleLabels[o.cash_role]||
+return o.cash_transfer_label||cashRoleLabels[o.cash_role]||
 (o.operation_type==='income'?'Поступление':'Оплата расхода');
 }
 
@@ -2458,19 +2469,51 @@ el('cash-filter-empty').hidden=count!==0;
 status.textContent='Показано операций: '+count+' из '+rows.length;
 }
 
+function departmentCashDetails(department,rows){
+const matching=departmentCashAccounts(department);
+const ids=new Set(matching.map(a=>String(a.id)));
+const assigned=rows.filter(o=>ids.has(String(o.cash_account_id)));
+for(const transfer of transfers){
+const outbound=ids.has(String(transfer.from_account_id));
+const inbound=ids.has(String(transfer.to_account_id));
+if(outbound===inbound)continue;
+assigned.push({
+operation_date:transfer.transfer_date,
+operation_type:inbound?'income':'expense',
+cash_transfer_label:inbound?'Перевод в кассу':'Перевод из кассы',
+paid_amount:transfer.amount,
+cash_account_id:inbound?transfer.to_account_id:transfer.from_account_id,
+description:accountName(transfer.from_account_id)+' → '+accountName(transfer.to_account_id)+
+(transfer.comment?' · '+transfer.comment:'')
+});
+}
+const opening=sum(matching,'opening_balance');
+const {received,paid}=summary(assigned);
+return {
+opening,received,paid,rows:assigned,accounts:matching,
+total:round(opening+received-paid),databaseTotal:departmentCashBalance(matching)
+};
+}
+
 function cashBreakdown(){
-const {opening,received,paid,total,rows}=companyCash();
+const department=activeCashDepartment;
+const combined=companyCash();
+const {opening,received,paid,total,rows,accounts:matched,databaseTotal}=department
+?departmentCashDetails(department,combined.rows):combined;
 rows.sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
 const projectsInCash=new Map(rows.map(o=>[String(o.project_id??''),projectName(o.project_id)]));
 const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.localeCompare(b,'ru'));
-const openingRows=accounts.filter(a=>n(a.opening_balance)!==0);
+const openingRows=(matched??accounts).filter(a=>n(a.opening_balance)!==0);
 return `
 <section class="panel" id="cash-breakdown" tabindex="-1">
-<h3>Расшифровка общего остатка денег</h3>
+<h3>${department?'Разбивка кассы '+esc(department):'Расшифровка общего остатка денег'}</h3>
+${department?`<div class="actions"><button class="light" onclick="openCashBreakdown(event)">Все кассы</button></div>`:''}
 <p>Начальный остаток ${money(opening)} + поступления ${money(received)} −
 выбытия ${money(paid)} =
 <strong class="${total<0?'red':'green'}">${money(total)}</strong></p>
-<p class="muted">Переводы между кассами компании не меняют общий остаток.</p>
+${department?`<p>Остаток по данным базы: <strong>${databaseTotal===null?'недоступен':money(databaseTotal)}</strong></p>
+${databaseTotal!==null&&round(databaseTotal-total)!==0?`<p class="muted">Разница с показанными операциями: ${money(round(databaseTotal-total))}.</p>`:''}`
+:'<p class="muted">Переводы между кассами компании не меняют общий остаток.</p>'}
 ${openingRows.length?`<details>
 <summary>Начальные остатки по кассам</summary>
 <ul>${openingRows.map(a=>`<li>${esc(a.name)} — ${money(a.opening_balance)}</li>`).join('')}</ul>
@@ -2501,7 +2544,7 @@ ${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
 </form>
 <div class="table-wrap">
 <table>
-<thead><tr><th>Дата</th><th>Объект</th><th>Операция</th><th>Описание</th><th>Движение денег</th></tr></thead>
+<thead><tr><th>Дата</th><th>Объект</th><th>Операция</th><th>Описание</th><th>Кассовый счёт</th><th>Движение денег</th></tr></thead>
 <tbody id="cash-filter-rows">
 ${rows.map(o=>{
 const income=o.operation_type==='income';
@@ -2513,10 +2556,11 @@ data-amount="${amount}">
 <td>${esc(projectName(o.project_id))}</td>
 <td>${cashMovementLabel(o)}</td>
 <td>${o.cash_role?esc(o.partner_name)+' · ':''}${esc(o.description)}</td>
+<td>${esc(accountName(o.cash_account_id))}</td>
 <td class="${amount<0?'red':'green'}">${amount>0?'+':''}${money(amount)}</td>
 </tr>`;
 }).join('')}
-<tr id="cash-filter-empty" ${rows.length?'hidden':''}><td colspan="5">По этим условиям операций нет</td></tr>
+<tr id="cash-filter-empty" ${rows.length?'hidden':''}><td colspan="6">По этим условиям операций нет</td></tr>
 </tbody>
 </table>
 </div>
@@ -3845,6 +3889,7 @@ el('content').insertAdjacentHTML('afterbegin',`
 <button class="gold" onclick="exportStatement('deposits')">Депозиты</button>
 <button class="gold" onclick="exportStatement('office')">Расходы офиса</button>
 <button class="gold" onclick="exportStatement('salary')">Зарплата</button>
+<button class="gold" onclick="exportStatement('officeRent')">Аренда офиса</button>
 <button class="gold" onclick="exportStatement('advances')">Выдачи под отчёт</button>
 <button class="gold" onclick="exportStatement('transfers')">Переводы между кассами</button>
 </div>
@@ -3926,14 +3971,22 @@ totals:['Итого','','','','',sum(rows,'paid_amount')]
 };
 }
 case 'office':
+case 'officeRent':
 case 'salary':{
 const office=kind==='office';
+const rent=kind==='officeRent';
 const salaryWords=/(зарплат|заработн[а-яё]*\s+плат|оклад|payroll|salary|maaş|maas|əmək\s*haqq|emek\s*haqq)/iu;
-const rows=expenseRows.filter(o=>office
-?projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис'
-:salaryWords.test(categoryName(o.category_id)+' '+(o.description??'')));
+const rentWords=/(аренд|kiray[əеe]|icar[əеe]|\brent\b|\blease\b)/iu;
+const officeWords=/(офис|ofis|office)/iu;
+const rows=expenseRows.filter(o=>{
+const officeProject=projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис';
+const text=categoryName(o.category_id)+' '+(o.description??'');
+if(office)return officeProject;
+if(rent)return rentWords.test(text)&&(officeProject||officeWords.test(text));
+return salaryWords.test(text);
+});
 return {
-title:office?'Расходы офиса':'Зарплата',
+title:office?'Расходы офиса':rent?'Аренда офиса':'Зарплата',
 headings:['Дата','Объект','Категория','Описание','Получатель','Касса','Статус','Сумма, AZN','Оплачено, AZN'],
 rows:rows.map(o=>[o.operation_date,projectName(o.project_id),categoryName(o.category_id),
 o.description,o.partner_name,accountName(o.cash_account_id),executionStatus(o),n(o.amount),n(o.paid_amount)]),
