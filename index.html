@@ -40,6 +40,11 @@ label{display:block;font-size:13px;color:#68788c;margin-bottom:6px}
 .main{margin-left:245px;padding:25px}
 .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}
 .card,.panel{background:white;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
+.card-link{display:block;color:inherit;text-decoration:none}
+.card-link .value{text-decoration:underline}
+.card-link:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+button.card-link{background:white;text-align:left}
+#project-metric{scroll-margin-top:16px}
 .card small{color:#788598}
 .value{font-size:23px;font-weight:bold;margin-top:10px;overflow-wrap:anywhere}
 .formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
@@ -432,20 +437,62 @@ ${money(value)}
 </div></div>`;
 }
 
+const projectMetrics=[
+['cost','Общая стоимость расходов',''],
+['paid','Фактически оплачено',''],
+['client','Стоимость клиенту',''],
+['profit','Расчётная прибыль',''],
+['supplierDebt','Долг поставщикам','red'],
+['clientDebt','Общий долг заказчиков','red'],
+['planned','Запланированные расходы','red'],
+['completed','Выполненные расходы','green']
+];
+
 function summaryCards(s,{dashboard=false}={}){
 return `<div class="cards">
 ${dashboard?'':metric('Поступления',s.received,'green')}
-${metric('Общая стоимость расходов',s.cost)}
-${metric('Фактически оплачено',s.paid)}
-${dashboard?'':metric('Остаток денег',s.balance,
-s.balance<0?'red':'green')}
-${metric('Стоимость клиенту',s.client)}
-${metric('Расчётная прибыль',s.profit)}
-${metric('Долг поставщикам',s.supplierDebt,'red')}
-${metric('Долг заказчика',s.clientDebt,'red')}
-${metric('Запланированные расходы',s.planned,'red')}
-${metric('Выполненные расходы',s.completed,'green')}
+${projectMetrics.map(([key,label,cls],index)=>{
+const card=dashboard?`<a class="card card-link" href="#project-metric"
+onclick="openProjectMetric('${key}')">
+<small>${label}</small><div class="value ${cls}">${money(s[key])}</div></a>`
+:metric(key==='clientDebt'?'Долг заказчика':label,s[key],cls);
+return !dashboard&&index===1
+?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
+:card;
+}).join('')}
 </div>`;
+}
+
+function openProjectMetric(key){
+const selected=projectMetrics.find(([id])=>id===key);
+if(!selected)return;
+const [,label,cls]=selected;
+const rows=new Map(projects.map(p=>[String(p.id),[]]));
+const unmatched=[];
+for(const operation of operations){
+(rows.get(String(operation.project_id))??unmatched).push(operation);
+}
+const section=el('project-metric');
+section.innerHTML=`<h3>${label} по объектам</h3>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">Объект</th><th scope="col">${label}</th></tr></thead>
+<tbody>
+${projects.map(p=>`<tr>
+<td><button class="project-link" onclick="openProject(${Number(p.id)})">${esc(p.name)}</button></td>
+<td class="${cls}">${money(summary(rows.get(String(p.id)))[key])}</td></tr>`).join('')}
+${unmatched.length?`<tr><td>Без объекта</td><td class="${cls}">${money(summary(unmatched)[key])}</td></tr>`:''}
+${projects.length||unmatched.length?'':'<tr><td colspan="2">Нет объектов</td></tr>'}
+</tbody>
+<tfoot><tr><th scope="row">Всего</th><td class="${cls}">${money(summary(operations)[key])}</td></tr></tfoot>
+</table></div>`;
+section.classList.remove('hidden');
+}
+
+function accountabilityCard(label,role){
+const total=cashEntries.filter(o=>o.cash_role===role)
+.reduce((amount,o)=>amount+cashSourceBalance(o),0);
+return `<button type="button" class="card card-link" onclick="showPage('accountability')">
+<small>${label}</small><div class="value">${money(total)}</div></button>`;
 }
 
 function renderDashboard(){
@@ -463,14 +510,15 @@ href="#cash-breakdown" onclick="openCashBreakdown(event)"
 aria-label="Расшифровка остатка кассы ${money(total)}">${money(total)}</a>
 </section>
 <div class="cards">
-${metric('У сотрудников под отчётом',cashEntries.filter(o=>o.cash_role==='advance').reduce((total,o)=>total+cashSourceBalance(o),0))}
-${metric('Долг по полученным займам',cashEntries.filter(o=>o.cash_role==='loan').reduce((total,o)=>total+cashSourceBalance(o),0))}
+${accountabilityCard('У сотрудников под отчётом','advance')}
+${accountabilityCard('Долг по полученным займам','loan')}
 </div>
 ${summaryCards(s,{dashboard:true})}
-<div class="panel">
+<section class="panel hidden" id="project-metric" tabindex="-1"></section>
+<section class="panel">
 <h3>Сводка по объектам</h3>
 ${projectTable()}
-</div>`;
+</section>`;
 }
 
 function openProject(id){
