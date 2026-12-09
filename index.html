@@ -4592,14 +4592,14 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 </div></div>
 <p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
 <div class="actions">
-<button class="gold" id="cash-flow-export" onclick="exportStatement('cashflow')">Движение денег</button>
-<button class="gold" onclick="exportStatement('deposits')">Депозиты</button>
-<button class="gold" onclick="exportStatement('office')">Расходы офиса</button>
-<button class="gold" onclick="exportStatement('salary')">Зарплата</button>
-<button class="gold" onclick="exportStatement('officeRent')">Аренда офиса</button>
-<button class="gold" onclick="exportStatement('advances')">Выдачи под отчёт</button>
-<button class="gold" onclick="exportStatement('transfers')">Переводы между кассами</button>
-<button class="gold" onclick="exportStatement('suppliers')">По поставщикам</button>
+<button class="gold" id="cash-flow-export" onclick="previewStatement('cashflow')">Движение денег</button>
+<button class="gold" onclick="previewStatement('deposits')">Депозиты</button>
+<button class="gold" onclick="previewStatement('office')">Расходы офиса</button>
+<button class="gold" onclick="previewStatement('salary')">Зарплата</button>
+<button class="gold" onclick="previewStatement('officeRent')">Аренда офиса</button>
+<button class="gold" onclick="previewStatement('advances')">Выдачи под отчёт</button>
+<button class="gold" onclick="previewStatement('transfers')">Переводы между кассами</button>
+<button class="gold" onclick="previewStatement('suppliers')">По поставщикам</button>
 </div>
 </section>`);
 }
@@ -4783,7 +4783,52 @@ totals:['Итого','','','','',sum(rows,'amount')]
 }
 }
 
-function exportStatement(kind){
+function showReportPreview(workbook,filename){
+el('report-preview')?.remove();
+const panel=document.createElement('section');
+panel.id='report-preview';
+panel.className='panel';
+panel.tabIndex=-1;
+
+const title=filename.replace(/\.xlsx$/i,'').replaceAll('_',' ');
+panel.innerHTML=`<h3>${esc(title)}</h3>
+<div class="actions"><button type="button" class="gold" data-download-report>Скачать Excel</button></div>
+${workbook.SheetNames.map((name,index)=>{
+const rows=XLSX.utils.sheet_to_json(workbook.Sheets[name],{header:1,defval:'',raw:false,blankrows:false});
+const [first,...rest]=rows;
+return `<details class="panel" ${index===0?'open':''}>
+<summary>${esc(name)}</summary>
+${first?`<div class="table-wrap"><table>
+<thead><tr>${first.map(cell=>`<th scope="col">${esc(cell)}</th>`).join('')}</tr></thead>
+<tbody>${rest.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody>
+</table></div>`:'<p>Нет строк</p>'}
+</details>`;
+}).join('')}`;
+panel.querySelector('[data-download-report]').addEventListener('click',()=>XLSX.writeFile(workbook,filename));
+el('content').appendChild(panel);
+panel.focus({preventScroll:true});
+panel.scrollIntoView({block:'start'});
+}
+
+function previewProjectReport(clientOnly){
+if(typeof XLSX==='undefined'){
+notify('Не удалось загрузить экспорт Excel. Обновите страницу.','error');
+return;
+}
+// The customer report is supplied by client-report.js. Capture its workbook
+// during the synchronous build and restore the download before showing it.
+const writeFile=XLSX.writeFile;
+let report;
+try{
+XLSX.writeFile=(workbook,filename)=>{report={workbook,filename};};
+exportReport(clientOnly);
+}finally{
+XLSX.writeFile=writeFile;
+}
+if(report)showReportPreview(report.workbook,report.filename);
+}
+
+function previewStatement(kind){
 if(loadErrors.length){
 notify('Данные загружены не полностью','error');
 return;
@@ -4811,7 +4856,7 @@ if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги 
 if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счетам',statement.supplierPayments);
 if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
-XLSX.writeFile(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx');
+showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx');
 }
 
 function renderReports(){
@@ -4854,13 +4899,13 @@ ${esc(p.name)}
 <div class="actions">
 
 <button class="gold"
-onclick="exportReport(false)">
-Внутренний отчёт Excel
+onclick="previewProjectReport(false)">
+Внутренний отчёт
 </button>
 
 <button class="gold"
-onclick="exportReport(true)">
-Отчёт для заказчика Excel
+onclick="previewProjectReport(true)">
+Отчёт для заказчика
 </button>
 
 <button class="light"
@@ -5001,7 +5046,7 @@ wb,ws,finalName
 
 function exportProject(clientOnly){
 
-exportReport(clientOnly);
+previewProjectReport(clientOnly);
 
 }
 
