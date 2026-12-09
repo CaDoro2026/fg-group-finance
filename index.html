@@ -2788,8 +2788,8 @@ let editingCashEntryId=null;
 
 function renderAccountability(person=''){
 const sources=cashEntries.filter(o=>
-person?o.cash_role==='advance'&&cashPersonKey(o.partner_name)===cashPersonKey(person)
-:['advance','loan','deposit'].includes(o.cash_role));
+['advance','loan','deposit'].includes(o.cash_role)&&
+(!person||cashPersonKey(o.partner_name)===cashPersonKey(person)));
 
 el('content').innerHTML=`
 <div class="panel" id="cash-entry-form" data-person="${esc(person)}">
@@ -2820,25 +2820,93 @@ ${cashAccountField('cashEntryAccount','cashEntryMethod')}
 </div>
 <p>Расходы из выданных денег внесите по объектам. В поле «Источник оплаты расхода» выберите выдачу мастеру.</p>
 </div>
-${sources.map(source=>{
-const linked=[...operations,...cashEntries].filter(o=>same(o.cash_source_id,source.id));
-return `<div class="panel">
-<h3>${esc(source.partner_name)} · ${cashRoleLabels[source.cash_role]}</h3>
-<p>${esc(source.operation_date)} · ${money(source.paid_amount)} ·
-${source.cash_role==='deposit'
-?esc(accountName(source.cash_account_id))
-:`<strong>Остаток ${money(cashSourceBalance(source))}</strong>`}</p>
-<div class="actions"><button class="light" data-entry-id="${esc(source.id)}"
-onclick="editCashEntry(this.dataset.entryId)">Редактировать</button></div>
-${source.cash_role==='deposit'&&source.description!==cashRoleLabels.deposit?`<p>${esc(source.description)}</p>`:''}
-${linked.length?`<div class="table-wrap"><table>
-<thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Сумма</th></tr></thead>
-<tbody>${linked.map(o=>`<tr><td>${esc(o.operation_date)}</td><td>${cashRoleLabels[o.cash_role]}</td>
-<td>${esc(projectName(o.project_id))}</td><td>${esc(o.description)}</td><td>${money(o.paid_amount)}</td></tr>`).join('')}</tbody>
-</table></div>`:''}
-</div>`;
-}).join('')}`;
+${accountabilityHistory(sources)}`;
 syncCashAccount('cashEntryAccount');
+}
+
+function accountabilityHistory(sources){
+const people=new Map();
+for(const entry of sources){
+const key=cashPersonKey(entry.partner_name);
+const group=people.get(key)??{name:entry.partner_name||'Без имени',entries:[]};
+group.entries.push(entry);
+people.set(key,group);
+}
+const linkedBySource=new Map();
+for(const entry of [...operations,...cashEntries]){
+if(entry.cash_source_id==null)continue;
+const key=String(entry.cash_source_id);
+const rows=linkedBySource.get(key)??[];
+rows.push(entry);
+linkedBySource.set(key,rows);
+}
+const newestFirst=(a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??''));
+return `<section class="panel">
+<h3>История по людям</h3>
+<div class="formgrid">
+<div><label for="cash-history-person">Имя</label>
+<input type="search" id="cash-history-person" oninput="filterAccountabilityHistory()"></div>
+<div><label for="cash-history-role">Вид операции</label>
+<select id="cash-history-role" onchange="filterAccountabilityHistory()">
+<option value="">Все операции</option>
+<option value="advance">Выдали под отчёт</option><option value="deposit">Выдали депозит</option>
+<option value="loan">Получили в долг</option>
+</select></div>
+</div>
+<p class="muted" id="cash-history-status" role="status">Людей: ${people.size} · Записей: ${sources.length}</p>
+<div id="cash-history-groups">
+${[...people.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru')).map(group=>{
+const due=group.entries.filter(o=>o.cash_role==='advance').reduce((total,o)=>total+cashSourceBalance(o),0);
+const deposits=sum(group.entries.filter(o=>o.cash_role==='deposit'),'paid_amount');
+const loans=group.entries.filter(o=>o.cash_role==='loan').reduce((total,o)=>total+cashSourceBalance(o),0);
+return `<details class="panel" data-history-person="${esc(group.name)}">
+<summary><strong>${esc(group.name)}</strong> · Записей: ${group.entries.length}
+${due?' · Под отчётом '+money(due):''}
+${deposits?' · Выдано депозитами '+money(deposits):''}
+${loans?' · Долг по займам '+money(loans):''}</summary>
+<div class="table-wrap"><table>
+<thead><tr><th>Дата</th><th>Операция</th><th>Касса</th><th>Сумма</th><th>Остаток</th><th>Описание и история</th><th>Действия</th></tr></thead>
+<tbody>
+${group.entries.sort(newestFirst).map(o=>{
+const linked=linkedBySource.get(String(o.id))??[];
+const text=o.description===cashRoleLabels[o.cash_role]?'':o.description;
+return `<tr data-history-role="${esc(o.cash_role)}">
+<td>${esc(o.operation_date)}</td><td>${esc(cashRoleLabels[o.cash_role])}</td>
+<td>${esc(accountName(o.cash_account_id))}</td><td>${money(o.paid_amount)}</td>
+<td>${o.cash_role==='deposit'?'—':money(cashSourceBalance(o))}</td>
+<td>${esc(text||'')}${linked.length?`<details>
+<summary>Расходы и возвраты (${linked.length})</summary>
+<ul>${linked.slice().sort(newestFirst).map(row=>`<li>${esc(row.operation_date)} ·
+${esc(cashRoleLabels[row.cash_role]||'Операция')} · ${esc(projectName(row.project_id))} ·
+${esc(row.description||'')} · ${money(row.paid_amount)}</li>`).join('')}</ul>
+</details>`:''}</td>
+<td><button class="light" type="button" data-entry-id="${esc(o.id)}"
+onclick="editCashEntry(this.dataset.entryId)">Редактировать</button></td></tr>`;
+}).join('')}
+</tbody></table></div></details>`;
+}).join('')}
+</div>
+<p id="cash-history-empty" class="muted" ${people.size?'hidden':''}>Операций по этим условиям нет.</p>
+</section>`;
+}
+
+function filterAccountabilityHistory(){
+const name=cashPersonKey(val('cash-history-person'));
+const role=val('cash-history-role');
+let people=0;
+let entries=0;
+for(const group of el('cash-history-groups').querySelectorAll('[data-history-person]')){
+const matchingName=cashPersonKey(group.dataset.historyPerson).includes(name);
+let count=0;
+for(const row of group.querySelectorAll('[data-history-role]')){
+row.hidden=Boolean(role&&row.dataset.historyRole!==role);
+if(!row.hidden)count++;
+}
+group.hidden=!matchingName||count===0;
+if(!group.hidden){people++;entries+=count;}
+}
+el('cash-history-status').textContent='Людей: '+people+' · Записей: '+entries;
+el('cash-history-empty').hidden=entries!==0;
 }
 
 function editCashEntry(id){
