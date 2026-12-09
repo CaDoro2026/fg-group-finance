@@ -105,6 +105,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <div class="subtitle">FINANCE CONTROL</div>
 <div class="nav">
 <button data-page="dashboard" onclick="showPage('dashboard')">Главная панель</button>
+<button data-page="purchases" onclick="showPage('purchases')">Закупки</button>
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
 <button data-page="operations" onclick="showPage('operations')">Доходы и расходы</button>
 <button data-page="cash" onclick="showPage('cash')">Кассы и остатки</button>
@@ -328,8 +329,8 @@ readTable('fund_transfers'),
 readTable('operation_documents'),
 readTable('documents')
 ]);
-cashEntries=operations.filter(o=>o.cash_role&&o.cash_role!=='advance_expense');
-operations=operations.filter(o=>!o.cash_role||o.cash_role==='advance_expense');
+cashEntries=operations.filter(o=>o.purchase_is_payment||(o.cash_role&&o.cash_role!=='advance_expense'));
+operations=operations.filter(o=>!o.purchase_is_payment&&(!o.cash_role||o.cash_role==='advance_expense'));
 const {data}=await db.auth.getUser();
 receiptAccess=data?.user?.id===
 '683748b7-a4f5-45c4-8b59-a81ddc8d2e93';
@@ -379,6 +380,7 @@ renderPage();
 const pageNames={
 dashboard:'Главная панель',
 projects:'Объекты / проекты',
+purchases:'Закупки',
 operations:'Доходы и расходы',
 cash:'Кассы и остатки',
 transfers:'Переводы между кассами',
@@ -418,6 +420,7 @@ renderProjects();
 else renderProjectDetail();
 break;
 case 'operations':renderOperations();break;
+case 'purchases':renderPurchases();break;
 case 'cash':renderCash();break;
 case 'transfers':renderTransfers();break;
 case 'accountability':renderAccountability();break;
@@ -616,6 +619,210 @@ ${esc(p.name)}
 </table>
 </div>`;
 }
+function purchaseLineFields(){
+return `<tr>
+<td><input aria-label="Товар" data-field="product"></td>
+<td><input aria-label="Количество" data-field="quantity" type="number" min="0.001" step="0.001" value="1"></td>
+<td><input aria-label="Единица" data-field="unit" value="шт."></td>
+<td><input aria-label="Цена" data-field="price" type="number" min="0.01" step="0.01"></td>
+<td><select aria-label="Объект" data-field="project">${projectOptions(null)}</select></td>
+<td data-line-total>0,00 AZN</td>
+<td><button type="button" class="light" onclick="this.closest('tr').remove();updatePurchaseTotals()">Убрать</button></td>
+</tr>`;
+}
+
+function updatePurchaseTotals(){
+let total=0;
+for(const row of el('purchase-lines').rows){
+const read=field=>row.querySelector('[data-field="'+field+'"]').value;
+const amount=round(n(read('quantity'))*n(read('price')));
+row.querySelector('[data-line-total]').textContent=money(amount);
+total+=amount;
+}
+el('purchase-total').textContent=money(round(total));
+}
+
+function renderPurchases(){
+const bills=new Map();
+const supplierRows=new Map();
+for(const o of operations){
+if(o.operation_type!=='expense'||!o.partner_name?.trim())continue;
+const name=o.partner_name.trim();
+const key=name.toLocaleLowerCase('ru');
+const supplier=supplierRows.get(key)??{name,rows:[]};
+supplier.rows.push(o);
+supplierRows.set(key,supplier);
+if(o.purchase_batch_id){
+const entries=bills.get(o.purchase_batch_id)??[];
+entries.push(o);
+bills.set(o.purchase_batch_id,entries);
+}
+}
+const knownSuppliers=new Set(suppliers.map(o=>String(o.name).trim().toLocaleLowerCase('ru')));
+el('content').innerHTML=`
+<section class="panel">
+<h3>Новый счёт поставщика</h3>
+<div class="formgrid">
+<div><label for="purchase-supplier">Поставщик</label><input id="purchase-supplier" list="purchase-suppliers">
+<datalist id="purchase-suppliers">${suppliers.map(o=>`<option value="${esc(o.name)}"></option>`).join('')}</datalist></div>
+<div><label for="purchase-date">Дата счёта</label><input type="date" id="purchase-date" value="${today()}"></div>
+<div><label for="purchase-number">Номер счёта</label><input id="purchase-number"></div>
+</div>
+<div class="table-wrap"><table>
+<thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Цена, AZN</th><th>Объект</th><th>Сумма</th><th></th></tr></thead>
+<tbody id="purchase-lines" oninput="updatePurchaseTotals()">${purchaseLineFields()}</tbody></table></div>
+<p>Всего по счёту <strong id="purchase-total">${money(0)}</strong></p>
+<div class="actions">
+<button class="light" onclick="el('purchase-lines').insertAdjacentHTML('beforeend',purchaseLineFields())">Добавить товар</button>
+<button class="gold" onclick="savePurchase(this)">Сохранить счёт</button>
+</div>
+</section>
+
+<section class="panel">
+<h3>Баланс поставщиков</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Поставщик</th><th>Начислено</th><th>Оплачено</th><th>Долг</th></tr></thead>
+<tbody>${[...supplierRows].filter(([key,supplier])=>knownSuppliers.has(key)||
+supplier.rows.some(o=>o.purchase_batch_id)).map(([,supplier])=>{
+const cost=sum(supplier.rows,'amount');
+const paid=sum(supplier.rows,'paid_amount');
+return `<tr><td>${esc(supplier.name)}</td><td>${money(cost)}</td><td>${money(paid)}</td><td>${money(round(cost-paid))}</td></tr>`;
+}).join('')||'<tr><td colspan="4">Нет записей по поставщикам</td></tr>'}</tbody>
+</table></div>
+</section>
+
+<section class="panel">
+<h3>Счета поставщиков</h3>
+${[...bills].reverse().map(([key,items])=>{
+const first=items[0];
+const history=cashEntries.filter(o=>o.purchase_is_payment&&o.purchase_batch_id===key);
+const cost=sum(items,'amount');
+const paid=sum(items,'paid_amount');
+return `<details class="panel"><summary><strong>${esc(first.partner_name)}</strong> ·
+${esc(first.document_number||'Без номера')} · ${esc(first.operation_date)} ·
+Сумма ${money(cost)} · Оплачено ${money(paid)} · Долг <strong>${money(round(cost-paid))}</strong></summary>
+<div class="table-wrap"><table>
+<thead><tr><th>Товар</th><th>Объект</th><th>Количество</th><th>Цена</th><th>Сумма</th><th>Оплачено</th><th>Долг</th></tr></thead>
+<tbody>${items.map(o=>`<tr><td>${esc(o.description)}</td><td>${esc(projectName(o.project_id))}</td>
+<td>${n(o.quantity)} ${esc(o.unit)}</td><td>${money(o.unit_cost)}</td><td>${money(o.amount)}</td>
+<td>${money(o.paid_amount)}</td><td>${money(round(n(o.amount)-n(o.paid_amount)))}</td></tr>`).join('')}</tbody></table></div>
+${history.length?`<h4>Оплаты</h4><ul>${history.map(o=>`<li>${esc(o.operation_date)} ·
+${esc(accountName(o.cash_account_id))} · ${money(o.paid_amount)}</li>`).join('')}</ul>`:''}
+${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" onclick="openPurchasePayment(this)">Добавить оплату</button></div>`:''}
+<div data-payment-form></div>
+</details>`;
+}).join('')||'<p>Счетов пока нет.</p>'}
+</section>`;
+}
+
+async function savePurchase(button){
+const supplier=val('purchase-supplier').trim();
+const date=val('purchase-date');
+const number=val('purchase-number').trim();
+const batch=crypto.randomUUID();
+const rows=Array.from(el('purchase-lines').rows,row=>{
+const read=field=>row.querySelector('[data-field="'+field+'"]').value.trim();
+const quantity=n(read('quantity'));
+const price=n(read('price'));
+return {
+purchase_batch_id:batch,operation_type:'expense',operation_date:date,partner_name:supplier,
+description:read('product'),project_id:read('project')||null,quantity,unit:read('unit'),
+unit_cost:price,amount:round(quantity*price),paid_amount:0,document_number:number||null,
+payment_status:'Начислено',expense_kind:'material',work_status:'planned'
+};
+});
+if(!supplier||!date||!rows.length||rows.some(o=>!o.description||!o.project_id||!o.unit||o.quantity<=0||o.amount<=0)){
+notify('Укажите поставщика, дату, товар, количество, цену и объект в каждой строке','error');
+return;
+}
+if(number&&operations.some(o=>o.purchase_batch_id&&o.partner_name?.trim().toLocaleLowerCase('ru')===
+supplier.toLocaleLowerCase('ru')&&o.document_number===number)){
+notify('Счёт этого поставщика с таким номером уже сохранён','error');
+return;
+}
+button.disabled=true;
+try{
+const {error}=await db.from('financial_operations').insert(rows);
+if(error)throw error;
+await refresh();
+notify('Счёт сохранён');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+function openPurchasePayment(button){
+const card=button.closest('details');
+const key=button.dataset.batch;
+const rows=operations.filter(o=>o.purchase_batch_id===key&&n(o.amount)>n(o.paid_amount));
+card.querySelector('[data-payment-form]').innerHTML=`<form data-batch="${esc(key)}" onsubmit="event.preventDefault();savePurchasePayment(this)">
+<div class="formgrid">
+<div><label>Дата оплаты<input name="date" type="date" value="${today()}" required></label></div>
+<div><label>Кассовый счёт<select name="account" required>${accountOptions()}</select></label></div>
+</div>
+<p>Распределите платёж по товарам вручную или пропорционально оставшемуся долгу.</p>
+<div class="formgrid">
+<div><label>Общая сумма для распределения<input name="paymentTotal" type="number" min="0.01" step="0.01"></label></div>
+<div class="actions"><button type="button" class="light" onclick="distributePurchasePayment(this.form)">Распределить пропорционально</button></div>
+</div>
+<div class="formgrid">${rows.map(o=>{
+const due=round(n(o.amount)-n(o.paid_amount));
+return `<div><label>${esc(o.description)} · ${esc(projectName(o.project_id))} · долг ${money(due)}
+<input type="number" data-allocation="${esc(o.id)}" min="0" max="${due}" step="0.01"></label></div>`;
+}).join('')}</div>
+<div class="actions">
+<button type="submit" class="gold">Сохранить оплату</button>
+<button type="button" class="light" onclick="this.closest('form').remove()">Отмена</button>
+</div>
+</form>`;
+card.querySelector('input[name="date"]').focus();
+}
+
+function distributePurchasePayment(form){
+const requested=Math.round(n(form.elements.namedItem('paymentTotal').value)*100);
+const inputs=Array.from(form.querySelectorAll('[data-allocation]'));
+const due=inputs.map(input=>Math.round(n(input.max)*100));
+const total=due.reduce((sum,amount)=>sum+amount,0);
+if(requested<=0||requested>total){
+notify('Сумма для распределения должна быть больше нуля и не превышать долг','error');
+return;
+}
+const shares=due.map((amount,index)=>{
+const exact=requested*amount/total;
+return {index,cents:Math.floor(exact),remainder:exact-Math.floor(exact)};
+});
+const leftover=requested-shares.reduce((sum,share)=>sum+share.cents,0);
+shares.sort((a,b)=>b.remainder-a.remainder||a.index-b.index);
+shares.slice(0,leftover).forEach(share=>share.cents++);
+shares.forEach(share=>inputs[share.index].value=(share.cents/100).toFixed(2));
+}
+
+async function savePurchasePayment(form){
+const allocations=Object.fromEntries(Array.from(form.querySelectorAll('[data-allocation]'))
+.filter(input=>n(input.value)>0).map(input=>[input.dataset.allocation,round(n(input.value))]));
+if(!Object.keys(allocations).length){
+notify('Введите сумму оплаты хотя бы по одному товару','error');
+return;
+}
+const button=form.querySelector('button[type="submit"]');
+button.disabled=true;
+try{
+const {error}=await db.rpc('pay_project_purchase',{
+p_batch:form.dataset.batch,p_date:form.elements.namedItem('date').value,
+p_account:form.elements.namedItem('account').value,p_allocations:allocations
+});
+if(error)throw error;
+await refresh();
+notify('Оплата сохранена');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
 function renderProjects(){
 el('content').innerHTML=`
 <div class="panel">
@@ -1284,6 +1491,7 @@ btn.disabled=false;
 
 function editOperation(id){
 const o=operations.find(x=>same(x.id,id));
+if(o?.purchase_batch_id){showPage('purchases');return;}
 if(!o)return;
 
 editingOperation=id;
@@ -1345,6 +1553,7 @@ block:'center'
 
 async function deleteOperation(id){
 const o=operations.find(x=>same(x.id,id));
+if(o?.purchase_batch_id){showPage('purchases');return;}
 if(!o)return;
 
 if(operations.some(p=>same(p.client_charge_id,id))){
@@ -1809,6 +2018,7 @@ el('fgPaymentModal')?.remove();
 
 function fgOpenPayment(id){
 const o=operations.find(x=>same(x.id,id));
+if(o?.purchase_batch_id){showPage('purchases');return;}
 
 if(!o||clientOutstanding(o)<=0)return;
 
@@ -2197,7 +2407,7 @@ status.textContent='Операций: '+count+' из '+rows.length;
 
 function companyCash(){
 const opening=sum(accounts,'opening_balance');
-const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'),...cashEntries]
+const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id),...cashEntries]
 .filter(o=>['income','expense'].includes(o.operation_type)&&n(o.paid_amount)!==0);
 const {received,paid}=summary(rows);
 return {opening,received,paid,rows,total:round(opening+received-paid)};
@@ -2448,7 +2658,7 @@ section.scrollIntoView({block:'start'});
 }
 
 function cashMovementLabel(o){
-return o.cash_transfer_label||cashRoleLabels[o.cash_role]||
+return o.cash_transfer_label||(o.purchase_is_payment?'Оплата счёта поставщика':null)||cashRoleLabels[o.cash_role]||
 (o.operation_type==='income'?'Поступление':'Оплата расхода');
 }
 
@@ -4010,7 +4220,7 @@ el('content').insertAdjacentHTML('afterbegin',`
 <p class="muted">Справочная разбивка. В каждой кассе сначала учитываются самые ранние поступления. Операции без кассового счёта нельзя надёжно привязать к поступлению.</p>
 <div id="receipt-trace-content"></div>
 </section>`);
-const traced=buildReceiptTrace({accounts,transfers,operations:[...operations,...cashEntries]});
+const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries]});
 const readable=value=>money(value/100);
 el('receipt-trace-content').innerHTML=traced.map(receipt=>{
 const stored=receipt.cash.reduce((total,[,amount])=>total+amount,0);
