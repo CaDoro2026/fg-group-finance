@@ -773,6 +773,28 @@ onclick="deleteOperation(${Number(o.id)})">
 </table>
 </div>`;
 }
+function cashAccountField(id,methodId,advanceId=''){
+return `<div id="${id}Field">
+<label for="${id}">Кассовый счёт</label>
+<select id="${id}" data-method="${methodId}" data-advance="${advanceId}">
+${accountOptions()}
+</select></div>`;
+}
+
+function syncCashAccount(id,selected){
+const select=el(id);
+if(!select)return;
+const method=val(select.dataset.method);
+const advance=select.dataset.advance&&val(select.dataset.advance);
+select.disabled=Boolean(advance);
+el(id+'Field').classList.toggle('hidden',Boolean(advance));
+const current=selected??select.value;
+select.innerHTML='<option value="">Выберите кассовый счёт</option>'+
+accounts.filter(a=>a.payment_method===method).map(a=>
+`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+select.value=advance?'':current;
+}
+
 function operationForm(inProject=false){
 return `
 <div class="formgrid">
@@ -839,7 +861,7 @@ ${partnerOptions()}
 
 <div id="advanceSourceField">
 <label for="opAdvance">Источник оплаты расхода</label>
-<select id="opAdvance">
+<select id="opAdvance" onchange="syncCashAccount('opCashAccount')">
 <option value="">Из кассы</option>
 ${cashSourceOptions('advance',true)}
 </select>
@@ -910,12 +932,14 @@ oninput="calculateOperation()">
 
 <div>
 <label>Способ оплаты</label>
-<select id="opMethod">
+<select id="opMethod" onchange="syncCashAccount('opCashAccount')">
 <option>Наличные</option>
 <option>Банковский перевод</option>
 <option>Карта</option>
 </select>
 </div>
+
+${cashAccountField('opCashAccount','opMethod','opAdvance')}
 
 <div>
 <label>Номер документа</label>
@@ -992,6 +1016,7 @@ el('paidLabel').textContent=expense
 :'Фактически получено';
 
 paintExecutionStatus();
+syncCashAccount('opCashAccount');
 calculateOperation();
 }
 
@@ -1064,6 +1089,11 @@ const quantity=n(val('opQuantity'));
 const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
 const advance=expense?val('opAdvance'):'';
+const cashAccount=advance?'':val('opCashAccount');
+if(paid>0&&!advance&&!cashAccount){
+notify('Выберите кассовый счёт для фактической оплаты','error');
+return;
+}
 
 const client=val('opClient')===''
 ?null:n(val('opClient'));
@@ -1159,6 +1189,7 @@ client_amount:expense?client:null,
 paid_amount:paid,
 
 payment_method:val('opMethod'),
+cash_account_id:cashAccount||null,
 
 payment_status:paid===amount
 ?'Оплачено'
@@ -1250,6 +1281,7 @@ el('opPaid').value=o.paid_amount??0;
 el('opAdvance').value=o.cash_source_id??'';
 
 el('opMethod').value=o.payment_method||'Наличные';
+syncCashAccount('opCashAccount',String(o.cash_account_id??''));
 el('opDocNumber').value=o.document_number||'';
 
 el('fgExpenseKind').value=
@@ -1830,12 +1862,14 @@ ${customers.map(c=>
 
 <div class="full">
 <label>Способ оплаты</label>
-<select id="fgPaymentMethod">
+<select id="fgPaymentMethod" onchange="syncCashAccount('fgPaymentAccount')">
 <option>Наличные</option>
 <option>Банковский перевод</option>
 <option>Карта</option>
+<option>Карта</option>
 </select>
 </div>
+${cashAccountField('fgPaymentAccount','fgPaymentMethod')}
 
 <div class="full">
 <label>Комментарий</label>
@@ -1859,6 +1893,7 @@ onclick="fgClosePayment()">
 </div>`;
 
 document.body.appendChild(modal);
+syncCashAccount('fgPaymentAccount');
 }
 
 async function fgReceivePayment(id,btn){
@@ -1867,6 +1902,8 @@ const amount=Number(val('fgPaymentAmount'));
 const date=val('fgPaymentDate');
 const customer=val('fgPaymentCustomer');
 const method=val('fgPaymentMethod');
+const cashAccount=val('fgPaymentAccount');
+if(!cashAccount){alert('Выберите кассовый счёт');return;}
 const comment=val('fgPaymentComment');
 
 if(!Number.isFinite(amount)||
@@ -1921,6 +1958,7 @@ partner_name:customer,
 amount:round(amount),
 paid_amount:round(amount),
 payment_method:method,
+cash_account_id:cashAccount,
 payment_status:'Оплачено',
 client_charge_id:o.id
 };
@@ -2250,9 +2288,10 @@ el('content').innerHTML=`
 <div id="cashSourceField" class="hidden"><label for="cashSource">Исходная выдача или заём</label><select id="cashSource"></select></div>
 <div><label for="cashEntryDate">Дата</label><input type="date" id="cashEntryDate" value="${today()}"></div>
 <div><label for="cashEntryAmount">Сумма, AZN</label><input type="number" id="cashEntryAmount" min="0.01" step="0.01"></div>
-<div><label for="cashEntryMethod">Способ оплаты</label><select id="cashEntryMethod">
+<div><label for="cashEntryMethod">Способ оплаты</label><select id="cashEntryMethod" onchange="syncCashAccount('cashEntryAccount')">
 <option>Наличные</option><option>Банковский перевод</option><option>Карта</option>
 </select></div>
+${cashAccountField('cashEntryAccount','cashEntryMethod')}
 <div><label for="cashEntryComment">Комментарий</label><input id="cashEntryComment"></div>
 </div>
 <div class="actions"><button class="gold" onclick="saveCashEntry(this)">Сохранить</button></div>
@@ -2271,6 +2310,7 @@ ${linked.length?`<div class="table-wrap"><table>
 </table></div>`:''}
 </div>`;
 }).join('')}`;
+syncCashAccount('cashEntryAccount');
 }
 
 function accountabilityRoleChanged(){
@@ -2289,6 +2329,8 @@ const source=cashEntries.find(o=>same(o.id,val('cashSource')));
 const person=linked?source?.partner_name:val('cashPerson').trim();
 const amount=round(n(val('cashEntryAmount')));
 const date=val('cashEntryDate');
+const cashAccount=val('cashEntryAccount');
+if(!cashAccount){notify('Выберите кассовый счёт','error');return;}
 if(!person||!date||!(amount>0)||(linked&&amount>cashSourceBalance(source))){
 notify('Проверьте имя, дату и доступный остаток','error');
 return;
@@ -2304,6 +2346,7 @@ partner_name:person,
 operation_date:date,
 amount,paid_amount:amount,
 payment_method:val('cashEntryMethod'),
+cash_account_id:cashAccount,
 payment_status:'Оплачено',
 quantity:expense?1:null,
 expense_kind:expense?'other':null,
