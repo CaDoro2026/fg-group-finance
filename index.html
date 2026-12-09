@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -586,7 +587,8 @@ el('content').innerHTML=`
 <div class="panel">
 <h3>Все объекты</h3>
 ${projectTable()}
-</div>`;
+</div>
+${cashPeoplePanel()}`;
 }
 
 async function saveProject(btn){
@@ -1817,6 +1819,7 @@ ${customers.map(c=>
 <div class="full">
 <label>Комментарий</label>
 <textarea id="fgPaymentComment"></textarea>
+
 </div>
 
 </div>
@@ -1831,6 +1834,7 @@ onclick="fgReceivePayment(${Number(o.id)},this)">
 onclick="fgClosePayment()">
 Отмена
 </button>
+
 </div>
 
 </div>`;
@@ -2002,11 +2006,11 @@ onclick="editOperation(${Number(o.id)})">
 </button>
 
 ${o.operation_type==='expense'&&
-clientOutstanding(o)>0?`
+clientOutstanding(o)>0?
 <button class="gold"
 onclick="fgOpenPayment(${Number(o.id)})">
 Получить оплату
-</button>`:''}
+</button>:''}
 
 <button class="danger"
 onclick="deleteOperation(${Number(o.id)})">
@@ -2044,8 +2048,8 @@ return round(n(source.paid_amount)-sum(
 
 function cashSourceOptions(role,includeClosed=false){
 return cashEntries.filter(o=>o.cash_role===role&&(includeClosed||cashSourceBalance(o)>0))
-.map(o=>`<option value="${esc(o.id)}">${esc(o.partner_name)} · ${esc(o.operation_date)} ·
-остаток ${money(cashSourceBalance(o))}</option>`).join('');
+.map(o=><option value="${esc(o.id)}">${esc(o.partner_name)} · ${esc(o.operation_date)} ·
+остаток ${money(cashSourceBalance(o))}</option>).join('');
 }
 
 const cashRoleLabels={
@@ -2056,11 +2060,87 @@ loan:'Получили в долг',
 loan_repayment:'Вернули заём'
 };
 
-function renderAccountability(){
-const sources=cashEntries.filter(o=>['advance','loan'].includes(o.cash_role));
+function cashPersonKey(name){
+return String(name??'').trim().toLocaleLowerCase('ru');
+}
+
+function cashPeople(){
+const people=new Map();
+for(const supplier of suppliers.filter(p=>p.is_cash_recipient)){
+const name=supplier.name.trim();
+if(name)people.set(cashPersonKey(name),{name,issued:0,balance:0});
+}
+for(const advance of cashEntries.filter(o=>o.cash_role==='advance')){
+const name=String(advance.partner_name??'').trim();
+if(!name)continue;
+const key=cashPersonKey(name);
+const person=people.get(key)??{name,issued:0,balance:0};
+person.issued+=n(advance.paid_amount);
+person.balance+=cashSourceBalance(advance);
+people.set(key,person);
+}
+return [...people.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+}
+
+function cashPeoplePanel(){
+const people=cashPeople();
+return `<section class="panel">
+
+<h3>Люди, которым выдаём деньги под отчёт</h3>
+<form class="formgrid" onsubmit="event.preventDefault();saveCashPerson(this)">
+<div><label for="newCashPerson">Имя или ФИО</label>
+<input id="newCashPerson" required></div>
+<div class="actions"><button type="submit" class="gold">Добавить человека</button></div>
+</form>
+<div class="table-wrap"><table>
+<thead><tr><th>Имя</th><th>Всего выдано</th><th>Остаток под отчётом</th></tr></thead>
+<tbody>${people.map(p=>`<tr>
+<td><button type="button" class="project-link" data-person="${esc(p.name)}"
+onclick="openCashPerson(this.dataset.person)">${esc(p.name)}</button></td>
+<td>${money(p.issued)}</td><td>${money(p.balance)}</td></tr>`).join('')||
+'<tr><td colspan="3">Пока нет людей в списке</td></tr>'}</tbody>
+</table></div></section>`;
+}
+
+async function saveCashPerson(form){
+const name=val('newCashPerson').trim();
+if(!name)return;
+if(cashPeople().some(p=>cashPersonKey(p.name)===cashPersonKey(name))){
+notify('Этот человек уже есть в списке','error');
+return;
+}
+const button=form.querySelector('button');
+button.disabled=true;
+try{
+const existing=suppliers.find(p=>cashPersonKey(p.name)===cashPersonKey(name));
+const table=db.from('suppliers');
+const result=existing
+?await table.update({is_cash_recipient:true}).eq('id',existing.id).select('id').single()
+:await table.insert({name,phone:null,is_cash_recipient:true});
+if(result.error)throw result.error;
+await refresh();
+notify('Человек добавлен');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+function openCashPerson(name){
+showPage('accountability');
+renderAccountability(name);
+}
+
+function renderAccountability(person=''){
+const sources=cashEntries.filter(o=>
+person?o.cash_role==='advance'&&cashPersonKey(o.partner_name)===cashPersonKey(person)
+:['advance','loan'].includes(o.cash_role));
+
 el('content').innerHTML=`
+
 <div class="panel">
-<h3>Новая операция</h3>
+<h3>${person?'Выдать под отчёт: '+esc(person):'Новая операция'}</h3>
 <div class="formgrid">
 <div><label for="cashRole">Вид операции</label>
 <select id="cashRole" onchange="accountabilityRoleChanged()">
@@ -2069,7 +2149,8 @@ el('content').innerHTML=`
 <option value="loan">Получили в долг</option>
 <option value="loan_repayment">Вернули заём</option>
 </select></div>
-<div id="cashPersonField"><label for="cashPerson">Имя человека</label><input id="cashPerson"></div>
+<div id="cashPersonField"><label for="cashPerson">Имя человека</label><input id="cashPerson" list="cashPeopleList" value="${esc(person)}">
+<datalist id="cashPeopleList">${cashPeople().map(p=>`<option value="${esc(p.name)}"></option>`).join('')}</datalist></div>
 <div id="cashSourceField" class="hidden"><label for="cashSource">Исходная выдача или заём</label><select id="cashSource"></select></div>
 <div><label for="cashEntryDate">Дата</label><input type="date" id="cashEntryDate" value="${today()}"></div>
 <div><label for="cashEntryAmount">Сумма, AZN</label><input type="number" id="cashEntryAmount" min="0.01" step="0.01"></div>
@@ -2195,6 +2276,7 @@ const projectsInCash=new Map(rows.map(o=>[String(o.project_id??''),projectName(o
 const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.localeCompare(b,'ru'));
 const openingRows=accounts.filter(a=>n(a.opening_balance)!==0);
 return `
+
 <section class="panel" id="cash-breakdown" tabindex="-1">
 <h3>Расшифровка остатка кассы FNG Group</h3>
 <p>Начальный остаток ${money(opening)} + поступления ${money(received)} −
@@ -2284,6 +2366,7 @@ const b=balances.find(x=>
 same(x.account_id,a.id));
 
 return `
+
 <tr>
 <td>${esc(a.name)}</td>
 <td>${esc(projectName(a.project_id))}</td>
@@ -2383,6 +2466,7 @@ function accountOptions(){
 
 return '<option value="">Выберите кассу</option>'+
 accounts.map(a=>`
+
 <option value="${esc(a.id)}">
 ${esc(a.name)}
 </option>
@@ -2597,6 +2681,7 @@ btn.disabled=false;
 }
 function renderBudgets(){
 el('content').innerHTML=`
+
 <div class="panel">
 <h3>Добавить бюджет</h3>
 
@@ -2663,6 +2748,7 @@ n(b.planned_amount)-s.cost
 );
 
 return `
+
 <tr>
 <td>${esc(projectName(b.project_id))}</td>
 <td>${esc(categoryName(b.category_id))}</td>
@@ -2796,6 +2882,7 @@ o.operation_type==='expense'&&
 const s=summary(rows);
 
 return `
+
 <tr>
 <td>${esc(p.name)}</td>
 <td>${esc(p.phone)}</td>
@@ -2842,6 +2929,7 @@ o.operation_type==='income'&&
 (p.name||'').trim().toLowerCase());
 
 return `
+
 <tr>
 <td>${esc(p.name)}</td>
 <td>${esc(p.phone)}</td>
@@ -2950,6 +3038,7 @@ const rows=operations.filter(o=>
 same(o.category_id,c.id));
 
 return `
+
 <tr>
 <td>${esc(c.name)}</td>
 <td>${c.type==='income'?'Доход':'Расход'}</td>
@@ -3054,7 +3143,7 @@ const errors=[];
 for(const file of files){
 
 const safeName=file.name.replace(
-/[^a-zA-Z0-9а-яА-Я._-]/g,'_'
+/[^a-zA-Z0-9а-яА-Я.-]/g,''
 );
 
 const path=String(operationId)+'/'+
@@ -3290,6 +3379,7 @@ onchange="filterDocuments()">
 <option value="">Все объекты</option>
 
 ${projects.map(p=>`
+
 <option value="${esc(p.id)}">
 ${esc(p.name)}
 </option>
@@ -3578,6 +3668,7 @@ el('content').innerHTML=`
 <option value="">Все объекты</option>
 
 ${projects.map(p=>`
+
 <option value="${esc(p.id)}">
 ${esc(p.name)}
 </option>
@@ -3700,7 +3791,7 @@ return [
 
 ...expenses.map(o=>[
 projectName(o.project_id),
-...expenseColumns.map(c=>c[1](o))
+...expenseColumns.map(c=>c1)
 ])
 
 ];
@@ -3721,13 +3812,13 @@ ws['!cols']=Array.from(
 if(ws['!ref']&&data.length>1){
 
 ws['!autofilter']={
-ref:ws['!ref']
+ref
 };
 
 }
 
 let safeName=String(name)
-.replace(/[\\/:*?\[\]]/g,'_')
+.replace(/[\/:*?[]]/g,'_')
 .slice(0,31)||'Отчёт';
 
 let finalName=safeName;
@@ -4005,8 +4096,8 @@ const fileName=(clientOnly
 ?'Отчёт_заказчику_'
 :'Внутренний_отчёт_')+
 
-title.replace(/[\\/:*?"<>|]/g,'_')+
-'_'+today()+'.xlsx';
+title.replace(/[\/:*?"<>|]/g,'')+
+''+today()+'.xlsx';
 
 XLSX.writeFile(wb,fileName);
 
@@ -4112,6 +4203,7 @@ w.opener=null;
 w.document.write(`
 
 <!DOCTYPE html>
+
 <html lang="ru">
 
 <head>
@@ -4326,6 +4418,7 @@ ${incomes.map(o=>`
 <td>${esc(projectName(o.project_id))}</td>
 
 ${clientOnly?'':`
+
 <td>${esc(o.description)}</td>
 `}
 
