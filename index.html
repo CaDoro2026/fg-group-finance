@@ -418,7 +418,7 @@ case 'budgets':renderBudgets();break;
 case 'partners':renderPartners();break;
 case 'categories':renderCategories();break;
 case 'documents':renderDocuments();break;
-case 'reports':renderReports();break;
+case 'reports':renderReports();renderStatementPanel();break;
 }
 
 if(loadErrors.length){
@@ -867,6 +867,17 @@ ${cashSourceOptions('advance',true)}
 </select>
 </div>
 
+<div>
+<label for="opMethod">Способ оплаты</label>
+<select id="opMethod" onchange="syncCashAccount('opCashAccount')">
+<option>Наличные</option>
+<option>Банковский перевод</option>
+<option>Карта</option>
+</select>
+</div>
+
+${cashAccountField('opCashAccount','opMethod','opAdvance')}
+
 <div id="quantityField">
 <label>Количество</label>
 <input id="opQuantity" type="number"
@@ -929,17 +940,6 @@ oninput="calculateOperation()">
 min="0" step="0.01" value="0"
 oninput="calculateOperation()">
 </div>
-
-<div>
-<label>Способ оплаты</label>
-<select id="opMethod" onchange="syncCashAccount('opCashAccount')">
-<option>Наличные</option>
-<option>Банковский перевод</option>
-<option>Карта</option>
-</select>
-</div>
-
-${cashAccountField('opCashAccount','opMethod','opAdvance')}
 
 <div>
 <label>Номер документа</label>
@@ -3784,6 +3784,115 @@ return false;
 return true;
 
 });
+}
+
+function renderStatementPanel(){
+el('content').insertAdjacentHTML('afterbegin',`
+<section class="panel">
+<h3>Выписки Excel</h3>
+<div class="formgrid">
+<div><label for="statement-from">Дата с</label><input type="date" id="statement-from"></div>
+<div><label for="statement-to">Дата по</label><input type="date" id="statement-to"></div>
+</div>
+<p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
+<div class="actions">
+<button class="gold" onclick="exportStatement('deposits')">Депозиты</button>
+<button class="gold" onclick="exportStatement('office')">Расходы офиса</button>
+<button class="gold" onclick="exportStatement('salary')">Зарплата</button>
+<button class="gold" onclick="exportStatement('advances')">Выдачи под отчёт</button>
+<button class="gold" onclick="exportStatement('transfers')">Переводы между кассами</button>
+</div>
+</section>`);
+}
+
+function statementData(kind,from,to){
+const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
+const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
+const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.operation_date))
+.sort(byDate('operation_date'));
+
+switch(kind){
+case 'deposits':{
+const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
+return {
+title:'Депозиты',
+headings:['Дата','Получатель','Касса','Способ оплаты','Комментарий','Выдано, AZN'],
+rows:rows.map(o=>[o.operation_date,o.partner_name,accountName(o.cash_account_id),
+o.payment_method,o.description,n(o.paid_amount)]),
+totals:['Итого','','','','',sum(rows,'paid_amount')]
+};
+}
+case 'office':
+case 'salary':{
+const office=kind==='office';
+const salaryWords=/(зарплат|заработн[а-яё]*\s+плат|оклад|payroll|salary|maaş|maas|əmək\s*haqq|emek\s*haqq)/iu;
+const rows=expenseRows.filter(o=>office
+?projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис'
+:salaryWords.test(categoryName(o.category_id)+' '+(o.description??'')));
+return {
+title:office?'Расходы офиса':'Зарплата',
+headings:['Дата','Объект','Категория','Описание','Получатель','Касса','Статус','Сумма, AZN','Оплачено, AZN'],
+rows:rows.map(o=>[o.operation_date,projectName(o.project_id),categoryName(o.category_id),
+o.description,o.partner_name,accountName(o.cash_account_id),executionStatus(o),n(o.amount),n(o.paid_amount)]),
+totals:['Итого','','','','','','',sum(rows,'amount'),sum(rows,'paid_amount')]
+};
+}
+case 'advances':{
+const rows=cashEntries.filter(o=>o.cash_role==='advance'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
+const data=rows.map(o=>{
+const linked=[...operations,...cashEntries].filter(link=>
+same(link.cash_source_id,o.id)&&(!to||link.operation_date<=to));
+const spent=sum(linked.filter(link=>link.cash_role==='advance_expense'),'paid_amount');
+const returned=sum(linked.filter(link=>link.cash_role==='advance_return'),'paid_amount');
+return [o.operation_date,o.partner_name,accountName(o.cash_account_id),o.description,
+n(o.paid_amount),spent,returned,round(n(o.paid_amount)-spent-returned)];
+});
+return {
+title:'Выдачи под отчёт',
+headings:['Дата выдачи','Получатель','Касса','Комментарий','Выдано, AZN','По отчёту, AZN','Возвращено, AZN','Остаток, AZN'],
+rows:data,
+totals:['Итого','','','',...[4,5,6,7].map(i=>round(data.reduce((total,row)=>total+row[i],0)))]
+};
+}
+case 'transfers':{
+const rows=transfers.filter(t=>inPeriod(t.transfer_date)).sort(byDate('transfer_date'));
+return {
+title:'Переводы между кассами',
+headings:['Дата','Из кассы','В кассу','Способ оплаты','Комментарий','Переведено, AZN'],
+rows:rows.map(t=>[t.transfer_date,accountName(t.from_account_id),
+accountName(t.to_account_id),t.payment_method,t.comment,n(t.amount)]),
+totals:['Итого','','','','',sum(rows,'amount')]
+};
+}
+}
+}
+
+function exportStatement(kind){
+if(loadErrors.length){
+notify('Данные загружены не полностью','error');
+return;
+}
+const from=val('statement-from');
+const to=val('statement-to');
+if(from&&to&&from>to){
+notify('Проверьте даты выписки','error');
+return;
+}
+if(typeof XLSX==='undefined'){
+notify('Не удалось загрузить экспорт Excel. Обновите страницу.','error');
+return;
+}
+
+const statement=statementData(kind,from,to);
+if(!statement)return;
+if(!statement.rows.length){
+notify('За выбранный период записей нет');
+return;
+}
+const workbook=XLSX.utils.book_new();
+addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
+const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
+XLSX.writeFile(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx');
 }
 
 function renderReports(){
