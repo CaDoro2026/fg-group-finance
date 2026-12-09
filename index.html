@@ -495,20 +495,42 @@ return `<button type="button" class="card card-link" onclick="showPage('accounta
 <small>${label}</small><div class="value">${money(total)}</div></button>`;
 }
 
+function departmentCashCard(name){
+const keys=name==='FNG Group'
+?['fng group','fg group','центральная касса fg group','центральная касса fng group']
+:[name.toLocaleLowerCase('ru')];
+const matching=accounts.filter(account=>{
+const title=String(account.name??'').trim().toLocaleLowerCase('ru');
+return keys.some(key=>title===key||title.startsWith(key+' — '));
+});
+const entries=matching.map(account=>balances.find(row=>same(row.account_id,account.id)));
+const amount=entries.length&&entries.every(row=>row?.balance!=null)
+?money(sum(entries,'balance'))
+:'Остаток недоступен';
+return `<div class="card"><small>${esc(name)}</small>
+<div class="value">${esc(amount)}</div></div>`;
+}
+
 function renderDashboard(){
 const s=summary(operations);
 const receipts=sum(operations.filter(o=>
 o.operation_type==='income'&&o.project_id!=null
 ),'paid_amount');
-const {total}=companyCash();
+const {rows}=companyCash();
+const allReceipts=sum(rows.filter(o=>
+o.operation_type==='income'&&o.cash_role!=='advance_return'
+),'paid_amount');
 el('content').innerHTML=`
 <div class="panel">Всего поступило по объектам — <strong class="green">${money(receipts)}</strong></div>
 <section class="panel main-cash">
-<h3>Главная касса FNG Group</h3>
-<a class="cash-balance-link ${total<0?'red':''}"
-href="#cash-breakdown" onclick="openCashBreakdown(event)"
-aria-label="Расшифровка остатка кассы ${money(total)}">${money(total)}</a>
+<h3>Общая касса</h3>
+<div class="cash-balance-link">${money(allReceipts)}</div>
+<p>Всего поступило во все кассы</p>
+<button type="button" class="light" onclick="showPage('cash')">Открыть остатки касс</button>
 </section>
+<div class="cards">
+${['FNG Group','Дизайн','Строительство','Мебель'].map(departmentCashCard).join('')}
+</div>
 <div class="cards">
 ${accountabilityCard('У сотрудников под отчётом','advance')}
 ${accountabilityCard('Долг по полученным займам','loan')}
@@ -2351,7 +2373,7 @@ const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.loc
 const openingRows=accounts.filter(a=>n(a.opening_balance)!==0);
 return `
 <section class="panel" id="cash-breakdown" tabindex="-1">
-<h3>Расшифровка остатка кассы FNG Group</h3>
+<h3>Расшифровка общего остатка денег</h3>
 <p>Начальный остаток ${money(opening)} + поступления ${money(received)} −
 выбытия ${money(paid)} =
 <strong class="${total<0?'red':'green'}">${money(total)}</strong></p>
