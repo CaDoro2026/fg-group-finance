@@ -2159,9 +2159,47 @@ section.focus({preventScroll:true});
 section.scrollIntoView({block:'start'});
 }
 
+function cashMovementLabel(o){
+return cashRoleLabels[o.cash_role]||
+(o.operation_type==='income'?'Поступление':'Оплата расхода');
+}
+
+function filterCashBreakdown(){
+const dateFrom=val('cash-date-from');
+const dateTo=val('cash-date-to');
+const project=val('cash-filter-project');
+const operation=val('cash-filter-operation');
+const description=val('cash-filter-description').trim().toLocaleLowerCase('ru');
+const amountFrom=val('cash-amount-from').replace(/\s/g,'').replace('−','-').replace(',','.');
+const amountTo=val('cash-amount-to').replace(/\s/g,'').replace('−','-').replace(',','.');
+const invalidAmount=[amountFrom,amountTo].some(value=>value&&!Number.isFinite(Number(value)));
+const status=el('cash-filter-status');
+if(invalidAmount){
+status.textContent='Введите сумму числом, например −345,00.';
+return;
+}
+
+const rows=el('cash-filter-rows').querySelectorAll('[data-cash-movement]');
+let count=0;
+for(const row of rows){
+const {date,project:projectId,operation:kind,amount}=row.dataset;
+const text=row.cells[3].textContent.toLocaleLowerCase('ru');
+const matches=(!dateFrom||date>=dateFrom)&&(!dateTo||date<=dateTo)&&
+(!project||project==='project:'+projectId)&&(!operation||operation===kind)&&
+text.includes(description)&&(!amountFrom||Number(amount)>=Number(amountFrom))&&
+(!amountTo||Number(amount)<=Number(amountTo));
+row.hidden=!matches;
+if(matches)count++;
+}
+el('cash-filter-empty').hidden=count!==0;
+status.textContent='Показано операций: '+count+' из '+rows.length;
+}
+
 function cashBreakdown(){
 const {opening,received,paid,total,rows}=companyCash();
 rows.sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
+const projectsInCash=new Map(rows.map(o=>[String(o.project_id??''),projectName(o.project_id)]));
+const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.localeCompare(b,'ru'));
 const openingRows=accounts.filter(a=>n(a.opening_balance)!==0);
 return `
 <section class="panel" id="cash-breakdown" tabindex="-1">
@@ -2174,21 +2212,48 @@ ${openingRows.length?`<details>
 <summary>Начальные остатки по кассам</summary>
 <ul>${openingRows.map(a=>`<li>${esc(a.name)} — ${money(a.opening_balance)}</li>`).join('')}</ul>
 </details>`:''}
+<form id="cash-filters" oninput="filterCashBreakdown()" onsubmit="event.preventDefault()">
+<div class="formgrid">
+<div><label for="cash-date-from">Дата с</label><input type="date" id="cash-date-from"></div>
+<div><label for="cash-date-to">Дата по</label><input type="date" id="cash-date-to"></div>
+<div><label for="cash-filter-project">Объект</label>
+<select id="cash-filter-project"><option value="">Все объекты</option>
+${[...projectsInCash].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,name])=>
+`<option value="project:${esc(id)}">${id===''?'Без объекта':esc(name)}</option>`).join('')}
+</select></div>
+<div><label for="cash-filter-operation">Операция</label>
+<select id="cash-filter-operation"><option value="">Все операции</option>
+${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
+</select></div>
+<div class="full"><label for="cash-filter-description">Описание</label>
+<input type="search" id="cash-filter-description" placeholder="Поиск по описанию"></div>
+<div><label for="cash-amount-from">Сумма от, AZN</label>
+<input type="text" inputmode="decimal" id="cash-amount-from"></div>
+<div><label for="cash-amount-to">Сумма до, AZN</label>
+<input type="text" inputmode="decimal" id="cash-amount-to"></div>
+</div>
+<p class="muted">Для расхода укажите сумму со знаком минус.</p>
+<div class="actions"><button type="button" class="light" onclick="el('cash-filters').reset();filterCashBreakdown()">Сбросить фильтры</button></div>
+<p id="cash-filter-status" class="muted" role="status">Показано операций: ${rows.length} из ${rows.length}</p>
+</form>
 <div class="table-wrap">
 <table>
 <thead><tr><th>Дата</th><th>Объект</th><th>Операция</th><th>Описание</th><th>Движение денег</th></tr></thead>
-<tbody>
+<tbody id="cash-filter-rows">
 ${rows.map(o=>{
 const income=o.operation_type==='income';
 const amount=income?n(o.paid_amount):-n(o.paid_amount);
-return `<tr>
+return `<tr data-cash-movement data-date="${esc(o.operation_date)}"
+data-project="${esc(o.project_id??'')}" data-operation="${esc(cashMovementLabel(o))}"
+data-amount="${amount}">
 <td>${esc(o.operation_date)}</td>
 <td>${esc(projectName(o.project_id))}</td>
-<td>${cashRoleLabels[o.cash_role]||(income?'Поступление':'Оплата расхода')}</td>
+<td>${cashMovementLabel(o)}</td>
 <td>${o.cash_role?esc(o.partner_name)+' · ':''}${esc(o.description)}</td>
 <td class="${amount<0?'red':'green'}">${amount>0?'+':''}${money(amount)}</td>
 </tr>`;
-}).join('')||'<tr><td colspan="5">Поступлений и оплат пока нет</td></tr>'}
+}).join('')}
+<tr id="cash-filter-empty" ${rows.length?'hidden':''}><td colspan="5">По этим условиям операций нет</td></tr>
 </tbody>
 </table>
 </div>
