@@ -832,6 +832,7 @@ el('content').innerHTML=`
 <section class="panel">
 <h3>Новый счёт поставщика</h3>
 <p class="muted">Укажите склад объекта в каждой строке. Товар появится в остатках после приёмки.</p>
+<p><strong>Купили в долг.</strong> После сохранения счёта откройте его, чтобы добавить график платежей или оплатить с кассы.</p>
 <div class="formgrid">
 <div><label for="purchase-supplier">Поставщик</label><input id="purchase-supplier" list="purchase-suppliers">
 <datalist id="purchase-suppliers">${suppliers.map(o=>`<option value="${esc(o.name)}"></option>`).join('')}</datalist></div>
@@ -850,6 +851,7 @@ el('content').innerHTML=`
 
 <section class="panel">
 <h3>Баланс поставщиков</h3>
+<div class="actions"><button class="light" onclick="showPage('reports')">Отчёт по поставщикам Excel</button></div>
 <div class="table-wrap"><table>
 <thead><tr><th>Поставщик</th><th>Начислено</th><th>Оплачено</th><th>Долг</th></tr></thead>
 <tbody>${[...supplierRows].filter(([key,supplier])=>knownSuppliers.has(key)||
@@ -868,6 +870,7 @@ const first=items[0];
 const history=cashEntries.filter(o=>o.purchase_is_payment&&o.purchase_batch_id===key);
 const cost=sum(items,'amount');
 const paid=sum(items,'paid_amount');
+const schedule=purchasePaymentSchedule(first.purchase_payment_plan,paid);
 return `<details class="panel"><summary><strong>${esc(first.partner_name)}</strong> ·
 ${esc(first.document_number||'Без номера')} · ${esc(first.operation_date)} ·
 Сумма ${money(cost)} · Оплачено ${money(paid)} · Долг <strong>${money(round(cost-paid))}</strong></summary>
@@ -878,7 +881,16 @@ ${esc(first.document_number||'Без номера')} · ${esc(first.operation_da
 <td>${money(o.paid_amount)}</td><td>${money(round(n(o.amount)-n(o.paid_amount)))}</td>
 <td>${availableIds.has(String(o.id))?`<button type="button" class="light" data-line-id="${esc(o.id)}"
 onclick="openPurchaseReceipt(this.dataset.lineId)">Принять товар</button>`:'Принято'}</td></tr>`).join('')}</tbody></table></div>
-${history.length?`<h4>Оплаты</h4><ul>${history.map(o=>`<li>${esc(o.operation_date)} ·
+<h4>График платежей</h4>
+${schedule.length?`<div class="table-wrap"><table>
+<thead><tr><th>Плановая дата</th><th>Запланировано</th><th>Осталось по платежу</th></tr></thead>
+<tbody>${schedule.map(o=>`<tr><td>${esc(o.date)}</td><td>${money(o.amount)}</td>
+<td class="${o.remaining>0&&o.date<today()?'red':''}">${money(o.remaining)}</td></tr>`).join('')}</tbody></table></div>`
+:'<p class="muted">График пока не указан.</p>'}
+<div class="actions"><button class="light" data-batch="${esc(key)}"
+onclick="openPurchasePaymentPlan(this)">Редактировать график</button></div>
+<div data-plan-form></div>
+${history.length?`<h4>Фактические оплаты</h4><ul>${history.map(o=>`<li>${esc(o.operation_date)} ·
 ${esc(accountName(o.cash_account_id))} · ${money(o.paid_amount)}</li>`).join('')}</ul>`:''}
 ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" onclick="openPurchasePayment(this)">Добавить оплату</button></div>`:''}
 <div data-payment-form></div>
@@ -918,6 +930,71 @@ const {error}=await db.from('financial_operations').insert(rows);
 if(error)throw error;
 await refresh();
 notify('Счёт сохранён');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+function purchasePaymentSchedule(plan,paid){
+let used=Math.round(paid*100);
+const entries=Array.isArray(plan)?plan.slice():[];
+return entries.sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(entry=>{
+const cents=Math.round(n(entry.amount)*100);
+const covered=Math.min(used,cents);
+used-=covered;
+return {date:entry.date,amount:cents/100,remaining:(cents-covered)/100};
+});
+}
+
+function purchasePlanRow(entry={}){
+return `<tr data-plan-row>
+<td><input aria-label="Плановая дата" type="date" data-plan-date value="${esc(entry.date??'')}" required></td>
+<td><input aria-label="Сумма платежа" type="number" min="0.01" step="0.01" data-plan-amount value="${esc(entry.amount??'')}" required></td>
+<td><button type="button" class="light" onclick="this.closest('tr').remove()">Убрать</button></td>
+</tr>`;
+}
+
+function openPurchasePaymentPlan(button){
+const batch=button.dataset.batch;
+const items=operations.filter(o=>o.purchase_batch_id===batch);
+if(!items.length)return;
+const first=items[0];
+const table=button.closest('details').querySelector('[data-plan-form]');
+const plan=Array.isArray(first.purchase_payment_plan)?first.purchase_payment_plan:[];
+table.innerHTML=`<form data-batch="${esc(batch)}" onsubmit="event.preventDefault();savePurchasePaymentPlan(this)">
+<div class="table-wrap"><table>
+<thead><tr><th>Плановая дата</th><th>Сумма, AZN</th><th></th></tr></thead>
+<tbody>${(plan.length?plan:[{}]).map(purchasePlanRow).join('')}</tbody></table></div>
+<div class="actions">
+<button type="button" class="light" onclick="this.form.querySelector('tbody').insertAdjacentHTML('beforeend',purchasePlanRow())">Добавить дату оплаты</button>
+<button type="submit" class="gold">Сохранить график</button>
+<button type="button" class="light" onclick="this.form.remove()">Отмена</button>
+</div></form>`;
+table.querySelector('input')?.focus();
+}
+
+async function savePurchasePaymentPlan(form){
+const items=operations.filter(o=>o.purchase_batch_id===form.dataset.batch);
+if(!items.length)return;
+const plan=Array.from(form.querySelectorAll('[data-plan-row]'),row=>({
+date:row.querySelector('[data-plan-date]').value,
+amount:round(n(row.querySelector('[data-plan-amount]').value))
+}));
+if(plan.some(o=>!o.date||!(o.amount>0))||sum(plan,'amount')>sum(items,'amount')){
+notify('Укажите даты и суммы. График не должен превышать сумму счёта','error');
+return;
+}
+const button=form.querySelector('button[type="submit"]');
+button.disabled=true;
+try{
+const {error}=await db.from('financial_operations')
+.update({purchase_payment_plan:plan}).eq('id',items[0].id).eq('purchase_batch_id',form.dataset.batch)
+.select('id').single();
+if(error)throw error;
+await refresh();
+notify('График платежей сохранён');
 }catch(e){
 notify(e.message,'error');
 }finally{
@@ -4479,7 +4556,10 @@ el('content').insertAdjacentHTML('afterbegin',`
 <div class="formgrid">
 <div><label for="statement-from">Дата с</label><input type="date" id="statement-from"></div>
 <div><label for="statement-to">Дата по</label><input type="date" id="statement-to"></div>
-</div>
+<div><label for="statement-supplier">Поставщик для выписки</label>
+<select id="statement-supplier"><option value="">Все поставщики</option>
+${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select>
+</div></div>
 <p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
 <div class="actions">
 <button class="gold" id="cash-flow-export" onclick="exportStatement('cashflow')">Движение денег</button>
@@ -4489,6 +4569,7 @@ el('content').insertAdjacentHTML('afterbegin',`
 <button class="gold" onclick="exportStatement('officeRent')">Аренда офиса</button>
 <button class="gold" onclick="exportStatement('advances')">Выдачи под отчёт</button>
 <button class="gold" onclick="exportStatement('transfers')">Переводы между кассами</button>
+<button class="gold" onclick="exportStatement('suppliers')">По поставщикам</button>
 </div>
 </section>`);
 }
@@ -4549,6 +4630,57 @@ summary:[
 };
 }
 
+function purchaseSupplierNames(){
+const names=new Map();
+for(const row of [...suppliers,...operations.filter(o=>o.purchase_batch_id).map(o=>({name:o.partner_name}))]){
+const name=String(row.name??'').trim();
+if(name)names.set(name.toLocaleLowerCase('ru'),name);
+}
+return [...names.values()].sort((a,b)=>a.localeCompare(b,'ru'));
+}
+
+function supplierStatement(from,to,selected){
+const normalize=value=>String(value??'').trim().toLocaleLowerCase('ru');
+const allowed=new Set(purchaseSupplierNames().map(normalize));
+const allRows=operations.filter(o=>o.operation_type==='expense'&&allowed.has(normalize(o.partner_name))&&
+(!selected||normalize(o.partner_name)===normalize(selected)));
+const rows=allRows.filter(o=>(!from||o.operation_date>=from)&&(!to||o.operation_date<=to))
+.sort((a,b)=>String(a.operation_date).localeCompare(String(b.operation_date)));
+const totals=new Map();
+for(const o of allRows){
+const key=normalize(o.partner_name);
+const item=totals.get(key)??{name:o.partner_name,cost:0,paid:0};
+item.cost+=n(o.amount);
+item.paid+=n(o.paid_amount);
+totals.set(key,item);
+}
+return {
+title:'Поставщики',
+headings:['Поставщик','Дата начисления','Номер счёта','Объект','Товар или расход','Начислено, AZN','Оплачено, AZN','Долг, AZN'],
+rows:rows.map(o=>[o.partner_name,o.operation_date,o.document_number||'',projectName(o.project_id),o.description,
+n(o.amount),n(o.paid_amount),round(n(o.amount)-n(o.paid_amount))]),
+totals:['Итого по строкам','','','','',sum(rows,'amount'),sum(rows,'paid_amount'),round(sum(rows,'amount')-sum(rows,'paid_amount'))],
+summaryTitle:'Текущий баланс',
+summary:[['Поставщик','Начислено за всё время, AZN','Оплачено за всё время, AZN','Текущий долг, AZN'],
+...[...totals.values()].map(o=>[o.name,round(o.cost),round(o.paid),round(o.cost-o.paid)])],
+supplierPlan:[
+['Поставщик','Счёт','Плановая дата','Запланировано, AZN','Осталось, AZN'],
+...allRows.filter(o=>o.purchase_batch_id&&o.purchase_payment_plan?.length).flatMap(o=>
+purchasePaymentSchedule(o.purchase_payment_plan,sum(allRows.filter(line=>line.purchase_batch_id===o.purchase_batch_id),'paid_amount'))
+.filter(entry=>(!from||entry.date>=from)&&(!to||entry.date<=to))
+.map(entry=>[o.partner_name,o.document_number||'',entry.date,entry.amount,entry.remaining]))
+],
+supplierPayments:[
+['Поставщик','Дата оплаты','Счёт','Касса','Оплачено, AZN'],
+...cashEntries.filter(o=>o.purchase_is_payment&&allowed.has(normalize(o.partner_name))&&
+(!selected||normalize(o.partner_name)===normalize(selected))&&(!from||o.operation_date>=from)&&(!to||o.operation_date<=to))
+.sort((a,b)=>String(a.operation_date).localeCompare(String(b.operation_date)))
+.map(o=>[o.partner_name,o.operation_date,allRows.find(line=>line.purchase_batch_id===o.purchase_batch_id)?.document_number||'',
+accountName(o.cash_account_id),n(o.paid_amount)])
+]
+};
+}
+
 function statementData(kind,from,to){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
@@ -4556,6 +4688,7 @@ const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.
 .sort(byDate('operation_date'));
 
 switch(kind){
+case 'suppliers':return supplierStatement(from,to,val('statement-supplier'));
 case 'cashflow':return cashFlowStatement(from,to);
 case 'deposits':{
 const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
@@ -4644,7 +4777,9 @@ return;
 }
 const workbook=XLSX.utils.book_new();
 addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
-if(statement.summary)addExcelSheet(workbook,'Итоги периода',statement.summary);
+if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги периода',statement.summary);
+if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счетам',statement.supplierPayments);
+if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
 XLSX.writeFile(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx');
 }
