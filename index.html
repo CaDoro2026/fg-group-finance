@@ -631,7 +631,10 @@ return `<tr>
 <td><input aria-label="Количество" data-field="quantity" type="number" min="0.001" step="0.001" value="1"></td>
 <td><input aria-label="Единица" data-field="unit" value="шт."></td>
 <td><input aria-label="Цена" data-field="price" type="number" min="0.01" step="0.01"></td>
-<td><select aria-label="Объект" data-field="project">${projectOptions(null)}</select></td>
+<td><select aria-label="Склад объекта" data-field="project">
+<option value="">Выберите склад объекта</option>
+${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
+</select></td>
 <td data-line-total>0,00 AZN</td>
 <td><button type="button" class="light" onclick="this.closest('tr').remove();updatePurchaseTotals()">Убрать</button></td>
 </tr>`;
@@ -665,16 +668,34 @@ function stockQuantity(amount){
 return amount.toLocaleString('ru-RU',{maximumFractionDigits:3});
 }
 
-function renderInventory(){
-const stock=stockBalances(inventoryMovements);
+function purchaseStockArrivals(){
 const received=new Map();
 for(const movement of inventoryMovements.filter(o=>o.purchase_line_id!=null)){
 const id=String(movement.purchase_line_id);
 received.set(id,(received.get(id)||0)+Math.round(n(movement.quantity)*1000));
 }
-const arrivals=operations.filter(o=>o.purchase_batch_id&&o.project_id!=null).map(o=>({
+return operations.filter(o=>o.purchase_batch_id&&o.project_id!=null).map(o=>({
 line:o,available:(Math.round(n(o.quantity)*1000)-(received.get(String(o.id))||0))/1000
 })).filter(o=>o.available>0);
+}
+
+function openPurchaseReceipt(id){
+showPage('inventory');
+const select=el('stock-invoice');
+select.value=id;
+if(!select.value){
+notify('По этой позиции больше нечего принимать','error');
+return;
+}
+inventoryKindChanged();
+el('stock-amount').value=select.selectedOptions[0].dataset.available;
+el('stock-entry').scrollIntoView({block:'start'});
+el('stock-amount').focus();
+}
+
+function renderInventory(){
+const stock=stockBalances(inventoryMovements);
+const arrivals=purchaseStockArrivals();
 el('content').innerHTML=`
 <section class="panel">
 <h3>Остатки товаров на объектах</h3>
@@ -791,6 +812,7 @@ button.disabled=false;
 
 function renderPurchases(){
 const bills=new Map();
+const availableIds=new Set(purchaseStockArrivals().map(o=>String(o.line.id)));
 const supplierRows=new Map();
 for(const o of operations){
 if(o.operation_type!=='expense'||!o.partner_name?.trim())continue;
@@ -809,6 +831,7 @@ const knownSuppliers=new Set(suppliers.map(o=>String(o.name).trim().toLocaleLowe
 el('content').innerHTML=`
 <section class="panel">
 <h3>Новый счёт поставщика</h3>
+<p class="muted">Укажите склад объекта в каждой строке. Товар появится в остатках после приёмки.</p>
 <div class="formgrid">
 <div><label for="purchase-supplier">Поставщик</label><input id="purchase-supplier" list="purchase-suppliers">
 <datalist id="purchase-suppliers">${suppliers.map(o=>`<option value="${esc(o.name)}"></option>`).join('')}</datalist></div>
@@ -816,7 +839,7 @@ el('content').innerHTML=`
 <div><label for="purchase-number">Номер счёта</label><input id="purchase-number"></div>
 </div>
 <div class="table-wrap"><table>
-<thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Цена, AZN</th><th>Объект</th><th>Сумма</th><th></th></tr></thead>
+<thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Цена, AZN</th><th>Склад объекта</th><th>Сумма</th><th></th></tr></thead>
 <tbody id="purchase-lines" oninput="updatePurchaseTotals()">${purchaseLineFields()}</tbody></table></div>
 <p>Всего по счёту <strong id="purchase-total">${money(0)}</strong></p>
 <div class="actions">
@@ -849,10 +872,12 @@ return `<details class="panel"><summary><strong>${esc(first.partner_name)}</stro
 ${esc(first.document_number||'Без номера')} · ${esc(first.operation_date)} ·
 Сумма ${money(cost)} · Оплачено ${money(paid)} · Долг <strong>${money(round(cost-paid))}</strong></summary>
 <div class="table-wrap"><table>
-<thead><tr><th>Товар</th><th>Объект</th><th>Количество</th><th>Цена</th><th>Сумма</th><th>Оплачено</th><th>Долг</th></tr></thead>
+<thead><tr><th>Товар</th><th>Склад объекта</th><th>Количество</th><th>Цена</th><th>Сумма</th><th>Оплачено</th><th>Долг</th><th>Приёмка</th></tr></thead>
 <tbody>${items.map(o=>`<tr><td>${esc(o.description)}</td><td>${esc(projectName(o.project_id))}</td>
 <td>${n(o.quantity)} ${esc(o.unit)}</td><td>${money(o.unit_cost)}</td><td>${money(o.amount)}</td>
-<td>${money(o.paid_amount)}</td><td>${money(round(n(o.amount)-n(o.paid_amount)))}</td></tr>`).join('')}</tbody></table></div>
+<td>${money(o.paid_amount)}</td><td>${money(round(n(o.amount)-n(o.paid_amount)))}</td>
+<td>${availableIds.has(String(o.id))?`<button type="button" class="light" data-line-id="${esc(o.id)}"
+onclick="openPurchaseReceipt(this.dataset.lineId)">Принять товар</button>`:'Принято'}</td></tr>`).join('')}</tbody></table></div>
 ${history.length?`<h4>Оплаты</h4><ul>${history.map(o=>`<li>${esc(o.operation_date)} ·
 ${esc(accountName(o.cash_account_id))} · ${money(o.paid_amount)}</li>`).join('')}</ul>`:''}
 ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" onclick="openPurchasePayment(this)">Добавить оплату</button></div>`:''}
