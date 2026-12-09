@@ -366,7 +366,9 @@ el('login').classList.add('hidden');
 el('app').classList.remove('hidden');
 el('content').textContent='Загрузка данных...';
 await loadAll();
-showPage('dashboard');
+const department=cashDepartmentLinks.find(([,hash])=>location.hash===hash);
+if(department)openCashBreakdown(null,department[0]);
+else showPage('dashboard');
 }
 
 async function refresh(){
@@ -385,6 +387,7 @@ budgets:'Бюджеты',
 partners:'Поставщики и заказчики',
 categories:'Категории',
 documents:'Чеки и накладные',
+receiptTrace:'Разбивка по поступлениям',
 reports:'Отчёты Excel'
 };
 
@@ -423,6 +426,7 @@ case 'partners':renderPartners();break;
 case 'categories':renderCategories();break;
 case 'documents':renderDocuments();break;
 case 'reports':renderReports();renderStatementPanel();break;
+case 'receiptTrace':el('content').innerHTML='';renderReceiptTracePanel();break;
 }
 
 if(loadErrors.length){
@@ -514,13 +518,22 @@ const entries=matching.map(account=>balances.find(row=>same(row.account_id,accou
 return entries.length&&entries.every(row=>row?.balance!=null)?sum(entries,'balance'):null;
 }
 
-function departmentCashCard(name){
+const cashDepartmentLinks=[
+['FNG Group','#cash-fng-group'],
+['Дизайн','#cash-design'],
+['Строительство','#cash-construction'],
+['Мебель','#cash-furniture']
+];
+
+function departmentCashCard([name,href]){
 const amount=departmentCashBalance(departmentCashAccounts(name));
-return `<button type="button" class="card card-link" data-department="${esc(name)}"
-onclick="openCashBreakdown(event,this.dataset.department)">
+return `<div class="card">
 <small>${esc(name)}</small>
 <div class="value ${amount<0?'red':''}">${amount===null?'Остаток недоступен':money(amount)}</div>
-</button>`;
+<a class="project-link" href="${href}" data-department="${esc(name)}"
+aria-label="Открыть разбивку кассы ${esc(name)}"
+onclick="if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey)openCashBreakdown(event,this.dataset.department)">Открыть разбивку</a>
+</div>`;
 }
 
 function renderDashboard(){
@@ -540,9 +553,10 @@ el('content').innerHTML=`
 <p>Всего поступило во все кассы</p>
 <button type="button" class="light" onclick="showPage('cash')">Открыть остатки касс</button>
 <button type="button" class="light" onclick="openCashFlowReport()">Отчёт о движении денег</button>
+<button type="button" class="light" onclick="openReceiptTrace()">Разбивка по поступлениям</button>
 </section>
 <div class="cards">
-${['FNG Group','Дизайн','Строительство','Мебель'].map(departmentCashCard).join('')}
+${cashDepartmentLinks.map(departmentCashCard).join('')}
 </div>
 <div class="cards">
 ${accountabilityCard('У сотрудников под отчётом','advance')}
@@ -2426,7 +2440,7 @@ button.disabled=false;
 }
 
 function openCashBreakdown(event,department=''){
-event.preventDefault();
+event?.preventDefault();
 showPage('cash',department);
 const section=el('cash-breakdown');
 section.focus({preventScroll:true});
@@ -3873,6 +3887,159 @@ return false;
 return true;
 
 });
+}
+
+function buildReceiptTrace(data){
+const groups=new Map();
+const receipts=new Map();
+const issues=new Map();
+const accountLabels=new Map(data.accounts.map(a=>[String(a.id),a.name]));
+const cents=value=>Math.round(n(value)*100);
+const queue=id=>{
+const key=String(id);
+if(!groups.has(key))groups.set(key,[]);
+return groups.get(key);
+};
+const put=(list,receipt,amount)=>{
+if(amount>0)list.push({receipt,amount});
+};
+const take=(list,amount)=>{
+const portions=[];
+while(amount>0&&list.length){
+const first=list[0];
+const part=Math.min(first.amount,amount);
+portions.push({receipt:first.receipt,amount:part});
+first.amount-=part;
+amount-=part;
+if(!first.amount)list.shift();
+}
+if(amount>0)portions.push({receipt:null,amount});
+return portions;
+};
+for(const account of data.accounts)put(queue(account.id),null,cents(account.opening_balance));
+
+const events=[
+...data.operations.map(o=>({date:o.operation_date,created:o.created_at,rank:o.operation_type==='income'?0:2,row:o})),
+...data.transfers.map(t=>({date:t.transfer_date,created:t.created_at,rank:1,row:t}))
+].sort((a,b)=>String(a.date??'').localeCompare(String(b.date??''))||
+String(a.created??'').localeCompare(String(b.created??''))||
+a.rank-b.rank||String(a.row.id).localeCompare(String(b.row.id),'en',{numeric:true}));
+
+const note=(receipt,event,amount,kind,from,to)=>{
+if(receipt)receipt.entries.push({
+date:event.date,amount,kind,from,to,
+project:event.row.project_id,
+description:event.row.description||event.row.comment||''
+});
+};
+for(const event of events){
+const o=event.row;
+const transfer=event.rank===1;
+const amount=cents(transfer?o.amount:o.paid_amount);
+if(amount<=0)continue;
+if(transfer){
+if(o.from_account_id==null||o.to_account_id==null)continue;
+for(const part of take(queue(o.from_account_id),amount)){
+put(queue(o.to_account_id),part.receipt,part.amount);
+note(part.receipt,event,part.amount,'Перевод',accountLabels.get(String(o.from_account_id)),accountLabels.get(String(o.to_account_id)));
+}
+continue;
+}
+
+const account=o.cash_account_id;
+const label=accountLabels.get(String(account));
+if(o.cash_role==='advance_expense'||o.cash_role==='advance_return'){
+const issue=issues.get(String(o.cash_source_id));
+if(!issue)continue;
+for(const part of take(issue.parts,amount)){
+if(o.cash_role==='advance_return'&&account!=null){
+put(queue(account),part.receipt,part.amount);
+note(part.receipt,event,part.amount,'Возврат подотчётных денег',issue.person,label);
+}else if(o.cash_role==='advance_expense'&&part.receipt){
+part.receipt.spent+=part.amount;
+note(part.receipt,event,part.amount,'Расход по отчёту',issue.person,'');
+}else if(part.receipt){
+part.receipt.unlocated+=part.amount;
+note(part.receipt,event,part.amount,'Возврат без указания кассы',issue.person,'');
+}
+}
+continue;
+}
+
+if(o.operation_type==='income'){
+const receipt={id:String(o.id),date:event.date,amount,account:label,person:o.partner_name,
+description:o.description,entries:[],spent:0,deposits:0,unlocated:0,cash:[],advances:[]};
+receipts.set(receipt.id,receipt);
+if(account!=null)put(queue(account),receipt,amount);
+else receipt.unlocated=amount;
+continue;
+}
+if(o.operation_type!=='expense'||account==null)continue;
+const parts=take(queue(account),amount);
+if(o.cash_role==='advance')issues.set(String(o.id),{person:o.partner_name,parts});
+for(const part of parts){
+const receipt=part.receipt;
+if(!receipt)continue;
+if(o.cash_role==='deposit')receipt.deposits+=part.amount;
+else if(o.cash_role!=='advance')receipt.spent+=part.amount;
+note(receipt,event,part.amount,cashMovementLabel(o),label,o.partner_name);
+}
+}
+
+for(const [id,parts] of groups){
+const totals=new Map();
+for(const part of parts){
+if(part.receipt)totals.set(part.receipt,(totals.get(part.receipt)||0)+part.amount);
+}
+for(const [receipt,amount] of totals)receipt.cash.push([accountLabels.get(id),amount]);
+}
+for(const issue of issues.values()){
+const totals=new Map();
+for(const part of issue.parts){
+if(part.receipt)totals.set(part.receipt,(totals.get(part.receipt)||0)+part.amount);
+}
+for(const [receipt,amount] of totals)receipt.advances.push([issue.person,amount]);
+}
+return Array.from(receipts.values()).reverse();
+}
+
+function renderReceiptTracePanel(){
+el('content').insertAdjacentHTML('afterbegin',`
+<section class="panel" id="receipt-trace-panel" tabindex="-1">
+<h3>Как использовано каждое поступление</h3>
+<p class="muted">Справочная разбивка. В каждой кассе сначала учитываются самые ранние поступления. Операции без кассового счёта нельзя надёжно привязать к поступлению.</p>
+<div id="receipt-trace-content"></div>
+</section>`);
+const traced=buildReceiptTrace({accounts,transfers,operations:[...operations,...cashEntries]});
+const readable=value=>money(value/100);
+el('receipt-trace-content').innerHTML=traced.map(receipt=>{
+const stored=receipt.cash.reduce((total,[,amount])=>total+amount,0);
+const pending=receipt.advances.reduce((total,[,amount])=>total+amount,0);
+return `<details class="panel">
+<summary><strong>${readable(receipt.amount)}</strong> · ${esc(receipt.date)} ·
+${esc(receipt.person||receipt.description||'Поступление')} · ${esc(receipt.account||'Касса не указана')}</summary>
+<p>В кассах <strong>${readable(stored)}</strong> · Потрачено <strong>${readable(receipt.spent)}</strong> ·
+Под отчётом <strong>${readable(pending)}</strong> · Выдано депозитом <strong>${readable(receipt.deposits)}</strong>
+${receipt.unlocated?` · Без указанной кассы <strong>${readable(receipt.unlocated)}</strong>`:''}</p>
+${receipt.cash.length||receipt.advances.length?`<ul>${[
+...receipt.cash.map(([name,amount])=>[name,amount]),
+...receipt.advances.map(([name,amount])=>['Под отчётом: '+(name||'—'),amount])
+].map(([name,amount])=>`<li>${esc(name||'—')} — ${readable(amount)}</li>`).join('')}</ul>`:''}
+${receipt.entries.length?`<div class="table-wrap"><table>
+<thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Откуда</th><th>Куда / кому</th><th>Сумма</th></tr></thead>
+<tbody>${receipt.entries.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.kind)}</td>
+<td>${esc(projectName(e.project))}</td><td>${esc(e.description)}</td><td>${esc(e.from||'—')}</td>
+<td>${esc(e.to||'—')}</td><td>${readable(e.amount)}</td></tr>`).join('')}</tbody>
+</table></div>`:'<p>По этому поступлению пока нет связанных расходов или переводов.</p>'}
+</details>`;
+}).join('')||'<p>Нет поступлений.</p>';
+}
+
+function openReceiptTrace(){
+showPage('receiptTrace');
+const panel=el('receipt-trace-panel');
+panel.focus({preventScroll:true});
+panel.scrollIntoView({block:'start'});
 }
 
 function renderStatementPanel(){
