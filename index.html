@@ -642,29 +642,44 @@ return `<tr>
 ${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
 </select></td>
 <td data-line-total>0,00 AZN</td>
+<td><input aria-label="Цена клиенту за единицу" data-field="clientPrice" type="number" min="0" step="0.0001"></td>
+<td data-client-line-total>—</td>
 <td><button type="button" class="light" onclick="this.closest('tr').remove();updatePurchaseTotals()">Убрать</button></td>
 </tr>`;
 }
 
 function updatePurchaseTotals(){
 let total=0;
+let clientTotal=0;
 for(const row of el('purchase-lines').rows){
 const read=field=>row.querySelector('[data-field="'+field+'"]').value;
 const amount=round(n(read('quantity'))*n(read('price')));
 row.querySelector('[data-line-total]').textContent=money(amount);
+const price=read('clientPrice');
+const clientAmount=price===''?null:round(n(read('quantity'))*n(price));
+row.querySelector('[data-client-line-total]').textContent=clientAmount===null?'—':money(clientAmount);
+clientTotal+=clientAmount??0;
 total+=amount;
 }
 el('purchase-total').textContent=money(round(total));
+el('purchase-client-total').textContent=money(round(clientTotal));
 }
 
 const stockLabels={opening:'Начальный остаток',receipt:'Приёмка по счёту',use:'Списание'};
+
+function inventoryLocation(projectId){
+return projectId==null?'Наш склад':projectName(projectId);
+}
 
 function stockBalances(rows){
 const result=new Map();
 for(const row of rows){
 const key=JSON.stringify([String(row.project_id),row.product.trim().toLocaleLowerCase('ru'),row.unit.trim().toLocaleLowerCase('ru')]);
-const item=result.get(key)??{project:row.project_id,product:row.product,unit:row.unit,thousandths:0,key};
-item.thousandths+=Math.round(n(row.quantity)*1000)*(row.movement_type==='use'?-1:1);
+const item=result.get(key)??{project:row.project_id,product:row.product,unit:row.unit,thousandths:0,value:0,priced:true,key};
+const sign=row.movement_type==='use'?-1:1;
+item.thousandths+=Math.round(n(row.quantity)*1000)*sign;
+item.value+=n(row.inventory_value)*sign;
+item.priced=item.priced&&row.inventory_value!=null;
 result.set(key,item);
 }
 return [...result.values()];
@@ -704,25 +719,28 @@ const stock=stockBalances(inventoryMovements);
 const arrivals=purchaseStockArrivals();
 el('content').innerHTML=`
 <section class="panel">
-<h3>Остатки товаров на объектах</h3>
+<h3>Остатки на складах</h3>
+<div class="actions"><button class="gold" type="button" onclick="openOwnWarehouseEntry()">Добавить товар на наш склад</button></div>
 <div class="formgrid">
-<div><label for="stock-filter-project">Объект</label><select id="stock-filter-project" onchange="filterInventory()">
-<option value="">Все объекты</option>${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
+<div><label for="stock-filter-project">Склад</label><select id="stock-filter-project" onchange="filterInventory()">
+<option value="">Все склады</option><option value="own">Наш склад</option>${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
 <div><label for="stock-filter-product">Товар</label><input id="stock-filter-product" type="search" oninput="filterInventory()"></div>
 </div>
 <div class="table-wrap"><table>
-<thead><tr><th>Объект</th><th>Товар</th><th>Ед.</th><th>Остаток</th></tr></thead>
-<tbody id="stock-balances">${stock.filter(o=>o.thousandths!==0).map(o=>`<tr data-stock-project="${esc(o.project)}" data-stock-product="${esc(o.product)}">
-<td>${esc(projectName(o.project))}</td><td>${esc(o.product)}</td><td>${esc(o.unit)}</td>
-<td class="${o.thousandths<0?'red':'green'}"><strong>${stockQuantity(o.thousandths/1000)}</strong></td></tr>`).join('')}
-<tr id="stock-empty" hidden><td colspan="4">Нет остатков по этому фильтру</td></tr>
+<thead><tr><th>Склад</th><th>Товар</th><th>Ед.</th><th>Остаток</th><th>Средняя цена за ед., AZN</th><th>Стоимость остатка, AZN</th></tr></thead>
+<tbody id="stock-balances">${stock.filter(o=>o.thousandths!==0).map(o=>`<tr data-stock-project="${esc(o.project??'own')}" data-stock-product="${esc(o.product)}">
+<td>${esc(inventoryLocation(o.project))}</td><td>${esc(o.product)}</td><td>${esc(o.unit)}</td>
+<td class="${o.thousandths<0?'red':'green'}"><strong>${stockQuantity(o.thousandths/1000)}</strong></td>
+<td>${o.priced?money(o.value/(o.thousandths/1000)):'Не указана'}</td>
+<td>${o.priced?money(o.value):'—'}</td></tr>`).join('')}
+<tr id="stock-empty" hidden><td colspan="6">Нет остатков по этому фильтру</td></tr>
 </tbody></table></div>
 </section>
 <section class="panel">
 <h3>Движение товара</h3>
 <form class="formgrid" id="stock-entry" onsubmit="event.preventDefault();saveInventoryMovement(this)">
 <div><label for="stock-kind">Операция</label><select id="stock-kind" onchange="inventoryKindChanged()">
-<option value="receipt">Приёмка по счёту</option><option value="use">Списание на объекте</option>
+<option value="receipt">Приёмка по счёту</option><option value="use">Списание со склада</option>
 <option value="opening">Начальный остаток</option></select></div>
 <div><label for="stock-date">Дата</label><input id="stock-date" type="date" value="${today()}" required></div>
 <div id="stock-invoice-field" class="full"><label for="stock-invoice">Товар из счёта</label>
@@ -732,15 +750,19 @@ ${arrivals.map(({line:o,available})=>`<option value="${esc(o.id)}" data-availabl
 ${esc(o.description)} · ${esc(projectName(o.project_id))} · ${esc(o.partner_name||'')}
 ${o.document_number?' · № '+esc(o.document_number):''} · принять до ${stockQuantity(available)} ${esc(o.unit)}
 </option>`).join('')}</select></div>
-<div id="stock-use-field" class="full hidden"><label for="stock-use">Товар и объект</label>
+<div id="stock-use-field" class="full hidden"><label for="stock-use">Товар и склад</label>
 <select id="stock-use" onchange="inventoryKindChanged()"><option value="">Выберите остаток</option>
 ${stock.filter(o=>o.thousandths>0).map(o=>`<option value="${esc(o.key)}" data-available="${o.thousandths/1000}">
-${esc(o.product)} · ${esc(projectName(o.project))} · ${stockQuantity(o.thousandths/1000)} ${esc(o.unit)}
+${esc(o.product)} · ${esc(inventoryLocation(o.project))} · ${stockQuantity(o.thousandths/1000)} ${esc(o.unit)}
 </option>`).join('')}</select></div>
 <div id="stock-opening-field" class="full formgrid hidden">
-<div><label for="stock-project">Объект</label><select id="stock-project">${projectOptions(null)}</select></div>
+<div><label for="stock-project">Склад</label><select id="stock-project" onchange="inventoryKindChanged()">
+<option value="own">Наш склад</option>
+${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
+</select></div>
 <div><label for="stock-product">Товар</label><input id="stock-product"></div>
 <div><label for="stock-unit">Единица измерения</label><input id="stock-unit" value="шт."></div>
+<div><label for="stock-unit-cost">Цена за единицу, AZN</label><input id="stock-unit-cost" type="number" min="0" step="0.0001"></div>
 </div>
 <div><label for="stock-amount">Количество</label><input id="stock-amount" type="number" min="0.001" step="0.001" required></div>
 <div><label for="stock-comment">Комментарий</label><input id="stock-comment"></div>
@@ -750,16 +772,24 @@ ${esc(o.product)} · ${esc(projectName(o.project))} · ${stockQuantity(o.thousan
 <section class="panel">
 <h3>История движений</h3>
 <div class="table-wrap"><table><thead>
-<tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Товар</th><th>Количество</th><th>Комментарий</th></tr>
+<tr><th>Дата</th><th>Операция</th><th>Склад</th><th>Товар</th><th>Количество</th><th>Цена за ед., AZN</th><th>Комментарий</th></tr>
 </thead><tbody>
 ${inventoryMovements.slice().reverse().map(o=>`<tr><td>${esc(o.movement_date)}</td><td>${stockLabels[o.movement_type]}</td>
-<td>${esc(projectName(o.project_id))}</td><td>${esc(o.product)}</td>
+<td>${esc(inventoryLocation(o.project_id))}</td><td>${esc(o.product)}</td>
 <td>${o.movement_type==='use'?'−':'+'}${stockQuantity(n(o.quantity))} ${esc(o.unit)}</td>
-<td>${esc(o.comment??'')}</td></tr>`).join('')||'<tr><td colspan="6">Движений пока нет</td></tr>'}
+<td>${o.inventory_unit_cost==null?'—':money(o.inventory_unit_cost)}</td><td>${esc(o.comment??'')}</td></tr>`).join('')||'<tr><td colspan="7">Движений пока нет</td></tr>'}
 </tbody></table></div>
 </section>`;
 inventoryKindChanged();
 filterInventory();
+}
+
+function openOwnWarehouseEntry(){
+el('stock-kind').value='opening';
+el('stock-project').value='own';
+inventoryKindChanged();
+el('stock-entry').scrollIntoView({block:'start'});
+el('stock-product').focus();
 }
 
 function filterInventory(){
@@ -780,6 +810,7 @@ el('stock-invoice-field').classList.toggle('hidden',kind!=='receipt');
 el('stock-use-field').classList.toggle('hidden',kind!=='use');
 el('stock-opening-field').classList.toggle('hidden',kind!=='opening');
 const option=kind==='opening'?null:el(kind==='receipt'?'stock-invoice':'stock-use').selectedOptions[0];
+el('stock-unit-cost').required=kind==='opening'&&val('stock-project')==='own';
 const amount=el('stock-amount');
 if(option?.dataset.available)amount.max=option.dataset.available;
 else amount.removeAttribute('max');
@@ -790,11 +821,16 @@ const kind=val('stock-kind');
 const quantity=n(val('stock-amount'));
 const date=val('stock-date');
 const selected=kind==='use'?stockBalances(inventoryMovements).find(o=>o.key===val('stock-use')):null;
-const project=kind==='opening'?val('stock-project'):selected?.project;
+const location=kind==='opening'?val('stock-project'):selected?(selected.project??'own'):'';
 const product=kind==='opening'?val('stock-product').trim():selected?.product;
 const unit=kind==='opening'?val('stock-unit').trim():selected?.unit;
 const purchase=kind==='receipt'?val('stock-invoice'):null;
-if(quantity<=0||!date||(kind==='receipt'?!purchase:!project||!product||!unit)){
+const enteredPrice=kind==='opening'?val('stock-unit-cost'):'';
+const price=enteredPrice===''?null:Number(enteredPrice);
+if(kind==='opening'&&((location==='own'&&price===null)||(price!==null&&(!Number.isFinite(price)||price<0)))){
+notify('Укажите цену за единицу','error');return;
+}
+if(quantity<=0||!date||(kind==='receipt'?!purchase:!location||!product||!unit)){
 notify('Проверьте товар, объект, дату и количество','error');
 return;
 }
@@ -803,7 +839,8 @@ button.disabled=true;
 try{
 const {error}=await db.from('project_inventory_movements').insert({
 movement_type:kind,movement_date:date,quantity,purchase_line_id:purchase,
-project_id:project||null,product:product||null,unit:unit||null,
+project_id:location&&location!=='own'?location:null,product:product||null,unit:unit||null,
+inventory_unit_cost:price,
 comment:val('stock-comment').trim()||null
 });
 if(error)throw error;
@@ -838,6 +875,7 @@ el('content').innerHTML=`
 ${supplierPaymentPanel()}
 <section class="panel">
 <h3>Новый счёт поставщика</h3>
+<a class="project-link" href="#purchase-invoices">Сохранённые счета и накладные</a>
 <p class="muted">Укажите склад объекта в каждой строке. Товар появится в остатках после приёмки.</p>
 
 <div class="formgrid">
@@ -856,9 +894,9 @@ ${supplierPaymentPanel()}
 </div>
 </div>
 <div class="table-wrap"><table>
-<thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Цена, AZN</th><th>Склад объекта</th><th>Сумма</th><th></th></tr></thead>
+<thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Цена, AZN</th><th>Склад объекта</th><th>Сумма поставщика</th><th>Цена клиенту за ед.</th><th>Сумма клиенту</th><th></th></tr></thead>
 <tbody id="purchase-lines" oninput="updatePurchaseTotals()">${purchaseLineFields()}</tbody></table></div>
-<p>Всего по счёту <strong id="purchase-total">${money(0)}</strong></p>
+<p>Всего по счёту <strong id="purchase-total">${money(0)}</strong> · Для клиента <strong id="purchase-client-total">${money(0)}</strong></p>
 <div class="actions">
 <button class="light" onclick="el('purchase-lines').insertAdjacentHTML('beforeend',purchaseLineFields())">Добавить товар</button>
 <button class="gold" onclick="savePurchase(this)">Сохранить счёт</button>
@@ -879,22 +917,38 @@ return `<tr><td>${esc(supplier.name)}</td><td>${money(cost)}</td><td>${money(pai
 </table></div>
 </section>
 
-<section class="panel">
-<h3>Счета поставщиков</h3>
+<section class="panel" id="purchase-invoices" tabindex="-1">
+<h3>Счета поставщиков и накладные клиентам</h3>
 ${[...bills].reverse().map(([key,items])=>{
 const first=items[0];
 const history=cashEntries.filter(o=>o.purchase_is_payment&&o.purchase_batch_id===key);
 const cost=sum(items,'amount');
 const paid=sum(items,'paid_amount');
 const schedule=purchasePaymentSchedule(first.purchase_payment_plan,paid);
+const invoiceProjects=[...new Set(items.map(o=>String(o.project_id)))];
 return `<details class="panel" data-purchase-bill="${esc(key)}"><summary><strong>${esc(first.partner_name)}</strong> ·
 ${esc(first.document_number||'Без номера')} · ${esc(first.operation_date)} ·
 Сумма ${money(cost)} · Оплачено ${money(paid)} · Долг <strong>${money(round(cost-paid))}</strong></summary>
+<div class="actions">
+<button type="button" class="gold" data-batch="${esc(key)}"
+onclick="previewSupplierInvoice(this.dataset.batch)">Накладная поставщика</button>
+${invoiceProjects.length>1?`<button type="button" class="gold" data-batch="${esc(key)}"
+onclick="previewPurchaseCustomerInvoice(this.dataset.batch)">Накладная клиенту · Все объекты</button>`:''}
+${invoiceProjects.map(project=>`<button type="button" class="light"
+data-batch="${esc(key)}" data-project="${esc(project)}"
+onclick="previewPurchaseCustomerInvoice(this.dataset.batch,this.dataset.project)">Накладная клиенту · ${esc(projectName(project))}</button>`).join('')}</div>
 <div class="table-wrap"><table>
-<thead><tr><th>Товар</th><th>Склад объекта</th><th>Количество</th><th>Цена</th><th>Сумма</th><th>Оплачено</th><th>Долг</th><th>Приёмка</th></tr></thead>
+<thead><tr><th>Товар</th><th>Склад объекта</th><th>Количество</th><th>Цена</th><th>Сумма</th><th>Оплачено</th><th>Долг</th><th>Сумма клиенту</th><th>Приёмка</th></tr></thead>
 <tbody>${items.map(o=>`<tr><td>${esc(o.description)}</td><td>${esc(projectName(o.project_id))}</td>
 <td>${n(o.quantity)} ${esc(o.unit)}</td><td>${money(o.unit_cost)}</td><td>${money(o.amount)}</td>
 <td>${money(o.paid_amount)}</td><td>${money(round(n(o.amount)-n(o.paid_amount)))}</td>
+<td>${o.client_amount==null?'Не указана':money(o.client_amount)}
+<form onsubmit="event.preventDefault();savePurchaseClientPrice(this)" data-line-id="${esc(o.id)}">
+<label>Цена клиенту за ед.<input name="price" type="number" min="0" step="0.0001" value="${esc(o.client_unit_price??'')}"></label>
+<button type="submit" class="light">Сохранить цену</button>
+</form>
+${clientOutstanding(o)>0?`<button class="gold" type="button" onclick="fgOpenPayment(${Number(o.id)})">Получить оплату от клиента</button>`:''}
+</td>
 <td>${availableIds.has(String(o.id))?`<button type="button" class="light" data-line-id="${esc(o.id)}"
 onclick="openPurchaseReceipt(this.dataset.lineId)">Принять товар</button>`:'Принято'}</td></tr>`).join('')}</tbody></table></div>
 <h4>График платежей</h4>
@@ -980,15 +1034,21 @@ const rows=Array.from(el('purchase-lines').rows,row=>{
 const read=field=>row.querySelector('[data-field="'+field+'"]').value.trim();
 const quantity=n(read('quantity'));
 const price=n(read('price'));
+const clientPrice=read('clientPrice')===''?null:Number(read('clientPrice'));
 return {
 purchase_batch_id:batch,operation_type:'expense',operation_date:date,partner_name:supplier,
 description:read('product'),project_id:read('project')||null,quantity,unit:read('unit'),
-unit_cost:price,amount:round(quantity*price),paid_amount:0,document_number:number||null,
+unit_cost:price,client_unit_price:clientPrice,
+client_amount:clientPrice===null?null:round(quantity*clientPrice),amount:round(quantity*price),paid_amount:0,document_number:number||null,
 payment_status:'Начислено',expense_kind:'material',work_status:'planned'
 };
 });
 if(!supplier||!date||!rows.length||rows.some(o=>!o.description||!o.project_id||!o.unit||o.quantity<=0||o.amount<=0)){
 notify('Укажите поставщика, дату, товар, количество, цену и объект в каждой строке','error');
+return;
+}
+if(rows.some(o=>o.client_unit_price!==null&&!validPurchaseClientPrice(o.client_unit_price))){
+notify('Проверьте цену клиенту','error');
 return;
 }
 if(number&&operations.some(o=>o.purchase_batch_id&&o.partner_name?.trim().toLocaleLowerCase('ru')===
@@ -1013,6 +1073,91 @@ notify(e.message,'error');
 }finally{
 button.disabled=false;
 }
+}
+
+function validPurchaseClientPrice(price){
+return Number.isFinite(price)&&price>=0&&Math.round(price*10000)/10000===price;
+}
+
+async function savePurchaseClientPrice(form){
+const line=operations.find(o=>same(o.id,form.dataset.lineId)&&o.purchase_batch_id);
+if(!line){notify('Позиция не найдена','error');return;}
+const raw=form.elements.namedItem('price').value;
+const price=raw===''?null:Number(raw);
+if(price!==null&&!validPurchaseClientPrice(price)){notify('Проверьте цену клиенту','error');return;}
+const amount=price===null?null:round(n(line.quantity)*price);
+const received=clientReceived(line);
+if(received>0&&(amount===null||amount<received)){
+notify('Сумма клиенту не может быть меньше уже полученной оплаты','error');return;
+}
+const button=form.querySelector('button');
+button.disabled=true;
+try{
+const {error}=await db.from('financial_operations').update({client_unit_price:price,client_amount:amount})
+.eq('id',line.id).eq('purchase_batch_id',line.purchase_batch_id).select('id').single();
+if(error)throw error;
+await refresh();
+const bill=Array.from(el('content').querySelectorAll('[data-purchase-bill]'))
+.find(o=>o.dataset.purchaseBill===line.purchase_batch_id);
+if(bill)bill.open=true;
+notify('Цена клиенту сохранена');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+function previewSupplierInvoice(batch){
+if(typeof XLSX==='undefined'){notify('Не удалось загрузить Excel','error');return;}
+if(loadErrors.length){notify('Данные загружены не полностью','error');return;}
+const items=operations.filter(o=>o.purchase_batch_id===batch);
+if(!items.length){notify('Накладная поставщика не найдена','error');return;}
+const first=items[0];
+const workbook=XLSX.utils.book_new();
+const cost=sum(items,'amount');
+const paid=sum(items,'paid_amount');
+addExcelSheet(workbook,'Накладная поставщика',[
+['Поставщик','Номер счёта','Дата счёта','Объект','Товар','Количество','Ед.',
+'Цена поставщика за ед., AZN','Сумма, AZN','Оплачено, AZN','Долг, AZN'],
+...items.map(o=>reportRow([o.partner_name,o.document_number??'',o.operation_date,
+projectName(o.project_id),o.description,n(o.quantity),o.unit,
+o.unit_cost??'Не указана',n(o.amount),n(o.paid_amount),round(n(o.amount)-n(o.paid_amount))],o)),
+['Итого','','','','','','','',cost,paid,round(cost-paid)]
+]);
+const label=String(first.partner_name||'Поставщик').replace(/[\\/:*?"<>|]/g,'_');
+showReportPreview(workbook,'Накладная_поставщика_'+label+'_'+first.operation_date+'.xlsx');
+}
+
+function previewPurchaseCustomerInvoice(batch,project=''){
+if(typeof XLSX==='undefined'){notify('Не удалось загрузить Excel','error');return;}
+if(loadErrors.length){notify('Данные загружены не полностью','error');return;}
+const rows=operations.filter(o=>o.purchase_batch_id===batch&&(!project||same(o.project_id,project)));
+if(!rows.length){notify('Накладная не найдена','error');return;}
+
+const groups=new Map();
+for(const row of rows){
+const key=String(row.project_id);
+const group=groups.get(key)??[];
+group.push(row);
+groups.set(key,group);
+}
+
+const workbook=XLSX.utils.book_new();
+const title=project?projectName(project):'Все объекты';
+const amount=items=>items.some(o=>o.client_amount==null)
+?'Есть позиции без цены':sum(items,'client_amount');
+const data=[['Объект','Дата','Товар','Количество','Ед.','Цена клиенту за ед., AZN','Сумма клиенту, AZN']];
+for(const [projectId,items] of groups){
+const name=projectName(projectId);
+data.push(...items.map(o=>reportRow([name,o.operation_date,o.description,n(o.quantity),o.unit,
+o.client_unit_price??'Не указана',o.client_amount??'Не указана'],o)));
+if(groups.size>1)data.push(['Итого по объекту '+name,'','','','','',amount(items)]);
+}
+data.push(['Общий итог','','','','','',amount(rows)]);
+addExcelSheet(workbook,'Накладная',data);
+const filename=['Накладная_клиенту',title.replace(/[\\/:*?"<>|]/g,'_'),rows[0].operation_date].join('_');
+showReportPreview(workbook,filename+'.xlsx');
 }
 
 function purchasePaymentSchedule(plan,paid){
@@ -2413,7 +2558,7 @@ el('fgPaymentModal')?.remove();
 
 function fgOpenPayment(id){
 const o=operations.find(x=>same(x.id,id));
-if(o?.purchase_batch_id){showPage('purchases');return;}
+
 
 if(!o||clientOutstanding(o)<=0)return;
 
