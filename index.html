@@ -2601,6 +2601,17 @@ const body=rows.map(o=>{
 const cells=expenseColumns.map((c,i)=>{
 const value=c[1](o);
 
+if(i===2){
+return `<td>
+<div>${esc(value||'—')}</div>
+${o.purchase_batch_id
+?`<button type="button" class="project-link" data-source-kind="purchase"
+data-source-id="${esc(o.purchase_batch_id)}" onclick="openReportSource(this)">Открыть накладную</button>`
+:`<button type="button" class="project-link" data-operation-id="${esc(o.id)}"
+onclick="editOperation(this.dataset.operationId)">Изменить</button>`}
+</td>`;
+}
+
 if(i===18){
 return `<td>${documentButtons(o.id)}</td>`;
 }
