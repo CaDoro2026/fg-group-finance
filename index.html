@@ -3477,7 +3477,9 @@ ${esc(cashRoleLabels[row.cash_role]||'Операция')} · ${esc(projectName(r
 ${esc(row.description||'')} · ${money(row.paid_amount)}</li>`).join('')}</ul>
 </details>`:''}</td>
 <td><button class="light" type="button" data-entry-id="${esc(o.id)}"
-onclick="editCashEntry(this.dataset.entryId)">Редактировать</button></td></tr>`;
+onclick="editCashEntry(this.dataset.entryId)">Редактировать</button>
+${linked.length?'':`<button class="danger" type="button" data-entry-id="${esc(o.id)}"
+onclick="deleteCashEntry(this)">Удалить</button>`}</td></tr>`;
 }).join('')}
 </tbody></table></div></details>`;
 }).join('')}
@@ -3503,6 +3505,30 @@ if(!group.hidden){people++;entries+=count;}
 }
 el('cash-history-status').textContent='Людей: '+people+' · Записей: '+entries;
 el('cash-history-empty').hidden=entries!==0;
+}
+
+async function deleteCashEntry(button){
+const entry=cashEntries.find(o=>same(o.id,button.dataset.entryId)&&['advance','loan','deposit'].includes(o.cash_role));
+if(!entry)return;
+if([...operations,...cashEntries].some(o=>same(o.cash_source_id,entry.id))){
+notify('У записи есть связанные операции. Удаление недоступно','error');
+return;
+}
+if(!confirm('Удалить запись «'+cashRoleLabels[entry.cash_role]+'» · '+entry.partner_name+' · '+
+money(entry.paid_amount)+' от '+entry.operation_date+'?'))return;
+button.disabled=true;
+try{
+const {error}=await db.from('financial_operations').delete().eq('id',entry.id)
+.eq('cash_role',entry.cash_role).select('id').single();
+if(error)throw error;
+editingCashEntryId=null;
+await refresh();
+notify('Запись удалена');
+}catch(e){
+notify(e.code==='23503'?'К записи привязаны другие операции. Удаление недоступно':e.message,'error');
+}finally{
+button.disabled=false;
+}
 }
 
 function editCashEntry(id){
