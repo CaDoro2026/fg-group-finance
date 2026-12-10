@@ -828,7 +828,26 @@ bills.set(o.purchase_batch_id,entries);
 }
 }
 const knownSuppliers=new Set(suppliers.map(o=>String(o.name).trim().toLocaleLowerCase('ru')));
+const unpaid=[...bills].map(([id,items])=>({
+id,invoice:items[0],debt:round(sum(items,'amount')-sum(items,'paid_amount'))
+})).filter(o=>o.debt>0).sort((a,b)=>
+a.invoice.partner_name.localeCompare(b.invoice.partner_name,'ru')||
+String(a.invoice.operation_date).localeCompare(String(b.invoice.operation_date))
+);
 el('content').innerHTML=`
+<section class="panel">
+<h3>Оплата поставщику</h3>
+${unpaid.length?`<div class="formgrid">
+<div><label for="supplier-payment-invoice">Поставщик и счёт</label>
+<select id="supplier-payment-invoice">
+<option value="">Выберите неоплаченный счёт</option>
+${unpaid.map(({id,invoice,debt})=>`<option value="${esc(id)}">${esc(invoice.partner_name)} ·
+${esc(invoice.document_number?'№ '+invoice.document_number:invoice.operation_date)}
+· Долг ${money(debt)}</option>`).join('')}
+</select></div>
+<div class="actions"><button type="button" class="gold" onclick="selectSupplierPaymentInvoice()">К оплате</button></div>
+</div>`:'<p class="muted">Нет счетов с остатком к оплате.</p>'}
+</section>
 <section class="panel">
 <h3>Новый счёт поставщика</h3>
 <p class="muted">Укажите склад объекта в каждой строке. Товар появится в остатках после приёмки.</p>
@@ -880,7 +899,7 @@ const history=cashEntries.filter(o=>o.purchase_is_payment&&o.purchase_batch_id==
 const cost=sum(items,'amount');
 const paid=sum(items,'paid_amount');
 const schedule=purchasePaymentSchedule(first.purchase_payment_plan,paid);
-return `<details class="panel"><summary><strong>${esc(first.partner_name)}</strong> ·
+return `<details class="panel" data-purchase-bill="${esc(key)}"><summary><strong>${esc(first.partner_name)}</strong> ·
 ${esc(first.document_number||'Без номера')} · ${esc(first.operation_date)} ·
 Сумма ${money(cost)} · Оплачено ${money(paid)} · Долг <strong>${money(round(cost-paid))}</strong></summary>
 <div class="table-wrap"><table>
@@ -906,6 +925,17 @@ ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" 
 </details>`;
 }).join('')||'<p>Счетов пока нет.</p>'}
 </section>`;
+}
+
+function selectSupplierPaymentInvoice(){
+const id=val('supplier-payment-invoice');
+if(!id){notify('Выберите счёт поставщика','error');return;}
+const card=Array.from(el('content').querySelectorAll('[data-purchase-bill]'))
+.find(item=>item.dataset.purchaseBill===id);
+const button=card?.querySelector('button[data-batch][onclick="openPurchasePayment(this)"]');
+if(!button){notify('По этому счёту нет доступной оплаты','error');return;}
+card.open=true;
+openPurchasePayment(button);
 }
 
 function purchasePaymentModeChanged(){
