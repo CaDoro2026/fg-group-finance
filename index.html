@@ -276,6 +276,15 @@ const cost=sum(expenses,'amount');
 const client=sum(expenses,'client_amount');
 const paid=sum(expenses,'paid_amount');
 const received=sum(incomes,'paid_amount');
+const netByProject=new Map();
+for(const row of rows){
+const key=String(row.project_id??'');
+const delta=row.operation_type==='expense'?n(row.client_amount):
+row.operation_type==='income'?-n(row.paid_amount):0;
+netByProject.set(key,(netByProject.get(key)||0)+delta);
+}
+const positions=[...netByProject.values()].map(round);
+
 
 return {
 cost,
@@ -284,7 +293,8 @@ paid,
 received,
 profit:round(client-cost),
 supplierDebt:round(cost-paid),
-clientDebt:round(client-received),
+clientDebt:round(positions.reduce((total,value)=>total+Math.max(0,value),0)),
+clientAdvance:round(positions.reduce((total,value)=>total+Math.max(0,-value),0)),
 balance:round(received-paid),
 planned:sum(expenses.filter(o=>
 o.work_status==='planned'),'amount'),
@@ -465,6 +475,7 @@ const projectMetrics=[
 ['profit','Расчётная прибыль',''],
 ['supplierDebt','Долг поставщикам','red'],
 ['clientDebt','Общий долг заказчиков','red'],
+['clientAdvance','Незачтённые авансы заказчиков','green'],
 ['planned','Запланированные расходы','red'],
 ['completed','Выполненные расходы','green']
 ];
@@ -603,6 +614,7 @@ return `<div class="table-wrap">
 <th>Цена клиенту</th>
 <th>Прибыль</th>
 <th>Долг клиента</th>
+<th>Незачтённый аванс</th>
 <th>Остаток</th>
 </tr>
 </thead>
@@ -624,6 +636,7 @@ ${esc(p.name)}
 <td>${money(s.client)}</td>
 <td>${s.missing?'Не определена':money(s.profit)}</td>
 <td>${money(s.clientDebt)}</td>
+<td>${money(s.clientAdvance)}</td>
 <td>${money(s.balance)}</td>
 </tr>`;
 }).join('')}
@@ -5447,12 +5460,12 @@ if(rows)rows.push(operation);
 const values=rows=>{
 const totals=summary(rows);
 return [totals.received,totals.cost,totals.paid,totals.supplierDebt,
-totals.client,totals.clientDebt,totals.missing?'Не определена':totals.profit];
+totals.client,totals.clientDebt,totals.clientAdvance,totals.missing?'Не определена':totals.profit];
 };
 return {
 title:'Отчёт по объектам',
 headings:['Объект','Поступило, AZN','Расходы, AZN','Оплачено, AZN','Долг поставщикам, AZN',
-'Стоимость клиенту, AZN','Долг заказчиков, AZN','Прибыль, AZN'],
+'Стоимость клиенту, AZN','Долг заказчиков, AZN','Незачтённые авансы, AZN','Прибыль, AZN'],
 rows:projects.map(project=>reportRow([project.name,...values(rowsByProject.get(String(project.id)))],project,'project')),
 totals:['Итого по объектам',...values([...rowsByProject.values()].flat())]
 };
@@ -5950,7 +5963,9 @@ const summaryData=[
 
 ['Получено от заказчика',s.received],
 
-['Остаток к оплате',s.clientDebt]
+['Остаток к оплате',s.clientDebt],
+
+['Незачтённый аванс заказчика',s.clientAdvance]
 
 ];
 
@@ -6197,7 +6212,9 @@ const totals=[
 
 ['Получено от заказчика',s.received],
 
-['Остаток к оплате',s.clientDebt]
+['Остаток к оплате',s.clientDebt],
+
+['Незачтённый аванс заказчика',s.clientAdvance]
 
 ];
 
@@ -6600,7 +6617,8 @@ received,
 spent,
 waiting,
 clientBalance:round(received-spent),
-balance:round(total-received),
+balance:summary(rows).clientDebt,
+advance:summary(rows).clientAdvance,
 missing:expenses.filter(o=>
 o.client_amount==null).length,
 title:selection.project
@@ -6629,9 +6647,9 @@ r.waiting],
 ['Общая стоимость',
 r.total],
 
-[r.balance<0?'Переплата':
-'Осталось получить от заказчика',
-Math.abs(r.balance)]
+['Осталось получить от заказчика',r.balance],
+
+['Незачтённый аванс заказчика',r.advance]
 
 ];
 
