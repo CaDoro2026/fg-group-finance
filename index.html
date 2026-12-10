@@ -828,26 +828,8 @@ bills.set(o.purchase_batch_id,entries);
 }
 }
 const knownSuppliers=new Set(suppliers.map(o=>String(o.name).trim().toLocaleLowerCase('ru')));
-const unpaid=[...bills].map(([id,items])=>({
-id,invoice:items[0],debt:round(sum(items,'amount')-sum(items,'paid_amount'))
-})).filter(o=>o.debt>0).sort((a,b)=>
-a.invoice.partner_name.localeCompare(b.invoice.partner_name,'ru')||
-String(a.invoice.operation_date).localeCompare(String(b.invoice.operation_date))
-);
 el('content').innerHTML=`
-<section class="panel">
-<h3>Оплата поставщику</h3>
-${unpaid.length?`<div class="formgrid">
-<div><label for="supplier-payment-invoice">Поставщик и счёт</label>
-<select id="supplier-payment-invoice">
-<option value="">Выберите неоплаченный счёт</option>
-${unpaid.map(({id,invoice,debt})=>`<option value="${esc(id)}">${esc(invoice.partner_name)} ·
-${esc(invoice.document_number?'№ '+invoice.document_number:invoice.operation_date)}
-· Долг ${money(debt)}</option>`).join('')}
-</select></div>
-<div class="actions"><button type="button" class="gold" onclick="selectSupplierPaymentInvoice()">К оплате</button></div>
-</div>`:'<p class="muted">Нет счетов с остатком к оплате.</p>'}
-</section>
+${supplierPaymentPanel()}
 <section class="panel">
 <h3>Новый счёт поставщика</h3>
 <p class="muted">Укажите склад объекта в каждой строке. Товар появится в остатках после приёмки.</p>
@@ -927,15 +909,45 @@ ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" 
 </section>`;
 }
 
+function supplierPaymentPanel(){
+const bills=new Map();
+for(const operation of operations){
+if(!operation.purchase_batch_id)continue;
+const items=bills.get(operation.purchase_batch_id)??[];
+items.push(operation);
+bills.set(operation.purchase_batch_id,items);
+}
+const unpaid=[...bills].map(([id,items])=>({
+id,invoice:items[0],debt:round(sum(items,'amount')-sum(items,'paid_amount'))
+})).filter(o=>o.debt>0).sort((a,b)=>
+a.invoice.partner_name.localeCompare(b.invoice.partner_name,'ru')||
+String(a.invoice.operation_date).localeCompare(String(b.invoice.operation_date))
+);
+return `<section class="panel">
+<h3>Оплата поставщику</h3>
+${unpaid.length?`<div class="formgrid">
+<div><label for="supplier-payment-invoice">Поставщик и счёт</label>
+<select id="supplier-payment-invoice">
+<option value="">Выберите неоплаченный счёт</option>
+${unpaid.map(({id,invoice,debt})=>`<option value="${esc(id)}">${esc(invoice.partner_name)} ·
+${esc(invoice.document_number?'№ '+invoice.document_number:invoice.operation_date)}
+· Долг ${money(debt)}</option>`).join('')}
+</select></div>
+<div class="actions"><button type="button" class="gold" onclick="selectSupplierPaymentInvoice()">К оплате</button></div>
+</div>`:'<p class="muted">Нет счетов с остатком к оплате.</p>'}
+<div id="supplier-payment-form"></div>
+</section>
+`;
+}
+
 function selectSupplierPaymentInvoice(){
 const id=val('supplier-payment-invoice');
 if(!id){notify('Выберите счёт поставщика','error');return;}
-const card=Array.from(el('content').querySelectorAll('[data-purchase-bill]'))
-.find(item=>item.dataset.purchaseBill===id);
-const button=card?.querySelector('button[data-batch][onclick="openPurchasePayment(this)"]');
-if(!button){notify('По этому счёту нет доступной оплаты','error');return;}
-card.open=true;
-openPurchasePayment(button);
+const rows=operations.filter(o=>o.purchase_batch_id===id&&n(o.amount)>n(o.paid_amount));
+if(!rows.length){notify('По этому счёту нет доступной оплаты','error');return;}
+const container=el('supplier-payment-form');
+container.innerHTML=purchasePaymentForm(id,rows);
+container.querySelector('input[name="date"]').focus();
 }
 
 function purchasePaymentModeChanged(){
@@ -1066,7 +1078,12 @@ function openPurchasePayment(button){
 const card=button.closest('details');
 const key=button.dataset.batch;
 const rows=operations.filter(o=>o.purchase_batch_id===key&&n(o.amount)>n(o.paid_amount));
-card.querySelector('[data-payment-form]').innerHTML=`<form data-batch="${esc(key)}" onsubmit="event.preventDefault();savePurchasePayment(this)">
+card.querySelector('[data-payment-form]').innerHTML=purchasePaymentForm(key,rows);
+card.querySelector('input[name="date"]').focus();
+}
+
+function purchasePaymentForm(key,rows){
+return `<form data-batch="${esc(key)}" onsubmit="event.preventDefault();savePurchasePayment(this)">
 <div class="formgrid">
 <div><label>Дата оплаты<input name="date" type="date" value="${today()}" required></label></div>
 <div><label>Кассовый счёт<select name="account" required>${accountOptions()}</select></label></div>
@@ -1086,7 +1103,6 @@ return `<div><label>${esc(o.description)} · ${esc(projectName(o.project_id))} �
 <button type="button" class="light" onclick="this.closest('form').remove()">Отмена</button>
 </div>
 </form>`;
-card.querySelector('input[name="date"]').focus();
 }
 
 function distributePurchasePayment(form){
@@ -2532,12 +2548,14 @@ btn.disabled=false;
 
 function renderOperations(){
 
-const rows=operations.slice().sort((a,b)=>
+const rows=[...operations,...bankFeeOperations()].sort((a,b)=>
 String(b.operation_date).localeCompare(
 String(a.operation_date)
 ));
 
 el('content').innerHTML=`
+${supplierPaymentPanel()}
+
 
 <div class="panel">
 <h3>Все финансовые операции</h3>
@@ -2587,6 +2605,7 @@ ${projects.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</opti
 <th scope="col"><label for="operation-filter-category">Категория</label>
 <select id="operation-filter-category" form="operation-list-filters" onchange="filterOperationList()">
 <option value="">Все</option><option value="none">Без категории</option>
+<option value="bank_fee">Комиссия банка</option>
 ${categories.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</option>`).join('')}
 </select></th>
 <th>Описание</th>
@@ -2606,7 +2625,7 @@ ${rows.map(o=>`
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
 data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
 data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
-data-category="${o.category_id==null?'none':'id:'+esc(o.category_id)}"
+data-category="${o.cash_role==='bank_fee'?'bank_fee':o.category_id==null?'none':'id:'+esc(o.category_id)}"
 data-office="${projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис'}">
 
 <td>${esc(o.operation_date)}</td>
@@ -2621,7 +2640,7 @@ ${o.operation_type==='income'
 ?'Доход':'Расход'}
 </td>
 
-<td>${esc(categoryName(o.category_id))}</td>
+<td>${o.cash_role==='bank_fee'?'Комиссия банка':esc(categoryName(o.category_id))}</td>
 
 <td>${esc(o.description)}</td>
 
@@ -2636,10 +2655,12 @@ o.operation_type==='expense'
 ?esc(executionStatus(o)):'—'
 }</td>
 
-<td>${documentButtons(o.id)}</td>
+<td>${o.cash_role==='bank_fee'?'—':documentButtons(o.id)}</td>
 
 <td>
 
+ ${o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
+onclick="openAdvanceFee(this.dataset.advanceId)">Открыть выдачу</button>`:`
 <button class="light"
 onclick="editOperation(${Number(o.id)})">
 Изменить
@@ -2657,6 +2678,7 @@ onclick="deleteOperation(${Number(o.id)})">
 Удалить
 </button>
 
+`}
 </td>
 
 </tr>
@@ -2714,9 +2736,36 @@ el('operation-list-empty').hidden=count!==0;
 status.textContent='Операций: '+count+' из '+rows.length;
 }
 
+function bankFeeOperations(){
+return cashEntries.filter(o=>o.cash_role==='advance'&&n(o.bank_fee_amount)>0).map(o=>({
+id:'bank-fee-'+o.id,origin_advance_id:o.id,operation_date:o.operation_date,created_at:o.created_at,
+operation_type:'expense',cash_role:'bank_fee',cash_account_id:o.cash_account_id,
+amount:n(o.bank_fee_amount),paid_amount:n(o.bank_fee_amount),client_amount:0,work_status:'completed',
+description:'Комиссия банка за выдачу под отчёт · '+o.partner_name
+}));
+}
+
+function advanceUsesBank(){
+return val('cashRole')==='advance'&&val('cashEntryMethod')==='Банковский перевод';
+}
+
+function updateAdvanceBankFee(){
+const visible=advanceUsesBank();
+el('advance-bank-fee-field').classList.toggle('hidden',!visible);
+if(!visible)return;
+const amount=round(n(val('cashEntryAmount')));
+const fee=round(amount*n(val('advance-bank-fee-percent'))/100);
+el('advance-bank-fee-total').textContent='Комиссия: '+money(fee)+' · Всего спишется: '+money(round(amount+fee));
+}
+
+function openAdvanceFee(id){
+showPage('accountability');
+editCashEntry(id);
+}
+
 function companyCash(){
 const opening=sum(accounts,'opening_balance');
-const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id),...cashEntries]
+const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id),...cashEntries,...bankFeeOperations()]
 .filter(o=>['income','expense'].includes(o.operation_type)&&n(o.paid_amount)!==0);
 const {received,paid}=summary(rows);
 return {opening,received,paid,rows,total:round(opening+received-paid)};
@@ -2740,7 +2789,8 @@ advance_return:'Возврат подотчётных денег',
 advance_expense:'Расход по отчёту',
 loan:'Получили в долг',
 loan_repayment:'Вернули заём',
-deposit:'Выдали депозит'
+deposit:'Выдали депозит',
+bank_fee:'Комиссия банка'
 };
 
 function cashPersonKey(name){
@@ -2838,10 +2888,15 @@ el('content').innerHTML=`
 <div id="cashSourceField" class="hidden"><label for="cashSource">Исходная выдача или заём</label><select id="cashSource"></select></div>
 <div><label for="cashEntryDate">Дата</label><input type="date" id="cashEntryDate" value="${today()}"></div>
 <div><label for="cashEntryAmount">Сумма, AZN</label><input type="number" id="cashEntryAmount" min="0.01" step="0.01"></div>
-<div><label for="cashEntryMethod">Способ оплаты</label><select id="cashEntryMethod" onchange="syncCashAccount('cashEntryAccount')">
+<div><label for="cashEntryMethod">Способ оплаты</label><select id="cashEntryMethod" onchange="syncCashAccount('cashEntryAccount');updateAdvanceBankFee()">
 <option>Наличные</option><option>Банковский перевод</option><option>Карта</option>
 </select></div>
 ${cashAccountField('cashEntryAccount','cashEntryMethod')}
+<div class="full hidden" id="advance-bank-fee-field">
+<label for="advance-bank-fee-percent">Комиссия банка, %</label>
+<input id="advance-bank-fee-percent" type="number" min="0" max="100" step="0.0001" oninput="updateAdvanceBankFee()">
+<p class="muted" id="advance-bank-fee-total" aria-live="polite"></p>
+</div>
 <div><label for="cashEntryComment">Комментарий</label><input id="cashEntryComment"></div>
 </div>
 <div class="actions">
@@ -2852,6 +2907,7 @@ ${cashAccountField('cashEntryAccount','cashEntryMethod')}
 </div>
 ${accountabilityHistory(sources)}`;
 syncCashAccount('cashEntryAccount');
+updateAdvanceBankFee();
 }
 
 function accountabilityHistory(sources){
@@ -2900,11 +2956,12 @@ ${loans?' · Долг по займам '+money(loans):''}</summary>
 ${group.entries.sort(newestFirst).map(o=>{
 const linked=linkedBySource.get(String(o.id))??[];
 const text=o.description===cashRoleLabels[o.cash_role]?'':o.description;
+const fee=n(o.bank_fee_amount);
 return `<tr data-history-role="${esc(o.cash_role)}">
 <td>${esc(o.operation_date)}</td><td>${esc(cashRoleLabels[o.cash_role])}</td>
 <td>${esc(accountName(o.cash_account_id))}</td><td>${money(o.paid_amount)}</td>
 <td>${o.cash_role==='deposit'?'—':money(cashSourceBalance(o))}</td>
-<td>${esc(text||'')}${linked.length?`<details>
+<td>${esc(text||'')}${fee?`<p>Комиссия банка: ${money(fee)}</p>`:''}${linked.length?`<details>
 <summary>Расходы и возвраты (${linked.length})</summary>
 <ul>${linked.slice().sort(newestFirst).map(row=>`<li>${esc(row.operation_date)} ·
 ${esc(cashRoleLabels[row.cash_role]||'Операция')} · ${esc(projectName(row.project_id))} ·
@@ -2953,6 +3010,8 @@ el('cashPerson').value=entry.partner_name??'';
 el('cashEntryDate').value=entry.operation_date??'';
 el('cashEntryAmount').value=entry.paid_amount;
 el('cashEntryMethod').value=entry.payment_method??'';
+el('advance-bank-fee-percent').value=entry.bank_fee_percent||'';
+updateAdvanceBankFee();
 el('cashEntryComment').value=entry.description===cashRoleLabels[entry.cash_role]?'':entry.description??'';
 syncCashAccount('cashEntryAccount',String(entry.cash_account_id??''));
 el('cash-entry-form').scrollIntoView({block:'start'});
@@ -2972,6 +3031,7 @@ el('cashPersonField').classList.toggle('hidden',linked);
 el('cashSourceField').classList.toggle('hidden',!linked);
 el('cashSource').innerHTML='<option value="">Выберите запись</option>'+
 cashSourceOptions(role==='loan_repayment'?'loan':'advance');
+updateAdvanceBankFee();
 }
 
 async function saveCashEntry(button){
@@ -2983,6 +3043,12 @@ const person=linked?source?.partner_name:val('cashPerson').trim();
 const amount=round(n(val('cashEntryAmount')));
 const date=val('cashEntryDate');
 const cashAccount=val('cashEntryAccount');
+const bankFeePercent=advanceUsesBank()?Number(val('advance-bank-fee-percent')):0;
+if(!Number.isFinite(bankFeePercent)||bankFeePercent<0||bankFeePercent>100||
+Math.round(bankFeePercent*10000)/10000!==bankFeePercent){
+notify('Укажите корректный процент комиссии','error');return;
+}
+if(bankFeePercent>0&&!cashAccount){notify('Выберите банковский счёт для комиссии','error');return;}
 const legacyUnassigned=existing&&existing.cash_account_id==null&&
 existing.payment_method===val('cashEntryMethod')&&role!=='deposit';
 if(!cashAccount&&!legacyUnassigned){notify('Выберите кассовый счёт','error');return;}
@@ -2999,7 +3065,8 @@ partner_name:person,
 operation_date:date,
 amount,paid_amount:amount,
 payment_method:val('cashEntryMethod'),
-cash_account_id:cashAccount||null
+cash_account_id:cashAccount||null,
+bank_fee_percent:bankFeePercent
 };
 const table=db.from('financial_operations');
 const {error}=existing
@@ -4506,7 +4573,7 @@ return portions;
 for(const account of data.accounts)put(queue(account.id),null,cents(account.opening_balance));
 
 const events=[
-...data.operations.map(o=>({date:o.operation_date,created:o.created_at,rank:o.operation_type==='income'?0:2,row:o})),
+...data.operations.map(o=>({date:o.operation_date,created:o.created_at,rank:o.operation_type==='income'?0:o.cash_role==='bank_fee'?3:2,row:o})),
 ...data.transfers.map(t=>({date:t.transfer_date,created:t.created_at,rank:1,row:t}))
 ].sort((a,b)=>String(a.date??'').localeCompare(String(b.date??''))||
 String(a.created??'').localeCompare(String(b.created??''))||
@@ -4633,7 +4700,7 @@ el('content').insertAdjacentHTML('afterbegin',`
 <div id="receipt-trace-filters"></div>
 <div id="receipt-trace-content"></div>
 </section>`);
-const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries]});
+const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries,...bankFeeOperations()]});
 const readable=value=>money(value/100);
 el('receipt-trace-filters').innerHTML=traced.length?receiptTraceFilterForm(
 'касса поступления',traced.map(r=>r.account||'Касса не указана'),'Поиск по сумме, плательщику и описанию'
@@ -4859,13 +4926,13 @@ same(link.cash_source_id,o.id)&&(!to||link.operation_date<=to));
 const spent=sum(linked.filter(link=>link.cash_role==='advance_expense'),'paid_amount');
 const returned=sum(linked.filter(link=>link.cash_role==='advance_return'),'paid_amount');
 return [o.operation_date,o.partner_name,accountName(o.cash_account_id),o.description,
-n(o.paid_amount),spent,returned,round(n(o.paid_amount)-spent-returned)];
+n(o.paid_amount),spent,returned,round(n(o.paid_amount)-spent-returned),n(o.bank_fee_amount)];
 });
 return {
 title:'Выдачи под отчёт',
-headings:['Дата выдачи','Получатель','Касса','Комментарий','Выдано, AZN','По отчёту, AZN','Возвращено, AZN','Остаток, AZN'],
+headings:['Дата выдачи','Получатель','Касса','Комментарий','Выдано, AZN','По отчёту, AZN','Возвращено, AZN','Остаток, AZN','Комиссия банка, AZN'],
 rows:data,
-totals:['Итого','','','',...[4,5,6,7].map(i=>round(data.reduce((total,row)=>total+row[i],0)))]
+totals:['Итого','','','',...[4,5,6,7,8].map(i=>round(data.reduce((total,row)=>total+row[i],0)))]
 };
 }
 case 'transfers':{
