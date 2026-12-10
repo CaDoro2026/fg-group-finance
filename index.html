@@ -714,6 +714,39 @@ el('stock-entry').scrollIntoView({block:'start'});
 el('stock-amount').focus();
 }
 
+function warehouseBalanceGroups(stock){
+const locations=new Map([['own',{name:'Наш склад',items:[]}]]);
+for(const project of projects)locations.set(String(project.id),{name:project.name,items:[]});
+for(const item of stock){
+if(!item.thousandths)continue;
+const key=String(item.project??'own');
+const group=locations.get(key)??{name:inventoryLocation(item.project),items:[]};
+group.items.push(item);
+locations.set(key,group);
+}
+return locations;
+}
+
+function warehouseBalanceTable(key,group){
+const {name,items}=group;
+const priced=items.filter(item=>item.priced);
+const value=round(priced.reduce((total,item)=>total+item.value,0));
+return `<details class="panel" data-stock-location="${esc(key)}" ${items.length?'open':''}>
+<summary><strong>${esc(name)}</strong> · Позиций: ${items.length}
+ · ${priced.length===items.length?'Стоимость остатков: '+money(value)
+:priced.length?'Стоимость по указанным ценам: '+money(value):'Стоимость не определена'}</summary>
+<div class="table-wrap"><table>
+<thead><tr><th>Товар</th><th>Ед.</th><th>Остаток</th><th>Средняя цена за ед., AZN</th><th>Стоимость остатка, AZN</th></tr></thead>
+<tbody>${items.slice().sort((a,b)=>a.product.localeCompare(b.product,'ru')).map(o=>`<tr data-stock-product="${esc(o.product)}">
+<td>${esc(o.product)}</td><td>${esc(o.unit)}</td>
+<td class="${o.thousandths<0?'red':'green'}"><strong>${stockQuantity(o.thousandths/1000)}</strong></td>
+<td>${o.priced?money(o.value/(o.thousandths/1000)):'Не указана'}</td>
+<td>${o.priced?money(o.value):'—'}</td></tr>`).join('')}
+<tr data-stock-empty ${items.length?'hidden':''}><td colspan="5">Нет товаров в остатке</td></tr>
+</tbody></table></div>
+</details>`;
+}
+
 function renderInventory(){
 const stock=stockBalances(inventoryMovements);
 const arrivals=purchaseStockArrivals();
@@ -726,15 +759,10 @@ el('content').innerHTML=`
 <option value="">Все склады</option><option value="own">Наш склад</option>${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
 <div><label for="stock-filter-product">Товар</label><input id="stock-filter-product" type="search" oninput="filterInventory()"></div>
 </div>
-<div class="table-wrap"><table>
-<thead><tr><th>Склад</th><th>Товар</th><th>Ед.</th><th>Остаток</th><th>Средняя цена за ед., AZN</th><th>Стоимость остатка, AZN</th></tr></thead>
-<tbody id="stock-balances">${stock.filter(o=>o.thousandths!==0).map(o=>`<tr data-stock-project="${esc(o.project??'own')}" data-stock-product="${esc(o.product)}">
-<td>${esc(inventoryLocation(o.project))}</td><td>${esc(o.product)}</td><td>${esc(o.unit)}</td>
-<td class="${o.thousandths<0?'red':'green'}"><strong>${stockQuantity(o.thousandths/1000)}</strong></td>
-<td>${o.priced?money(o.value/(o.thousandths/1000)):'Не указана'}</td>
-<td>${o.priced?money(o.value):'—'}</td></tr>`).join('')}
-<tr id="stock-empty" hidden><td colspan="6">Нет остатков по этому фильтру</td></tr>
-</tbody></table></div>
+<div id="stock-balances">
+${[...warehouseBalanceGroups(stock)].map(([key,group])=>warehouseBalanceTable(key,group)).join('')}
+</div>
+<p id="stock-empty" class="muted" hidden>Нет товаров по этому фильтру.</p>
 </section>
 <section class="panel">
 <h3>Движение товара</h3>
@@ -793,15 +821,24 @@ el('stock-product').focus();
 }
 
 function filterInventory(){
-const project=val('stock-filter-project');
+const location=val('stock-filter-project');
 const search=val('stock-filter-product').trim().toLocaleLowerCase('ru');
+let visible=0;
+for(const group of el('stock-balances').querySelectorAll('[data-stock-location]')){
+const matchesLocation=!location||group.dataset.stockLocation===location;
 let count=0;
-for(const row of el('stock-balances').querySelectorAll('[data-stock-project]')){
-row.hidden=Boolean((project&&row.dataset.stockProject!==project)||
-!row.dataset.stockProduct.toLocaleLowerCase('ru').includes(search));
+for(const row of group.querySelectorAll('[data-stock-product]')){
+row.hidden=!row.dataset.stockProduct.toLocaleLowerCase('ru').includes(search);
 if(!row.hidden)count++;
 }
-el('stock-empty').hidden=count!==0;
+group.querySelector('[data-stock-empty]').hidden=count!==0;
+group.hidden=!matchesLocation||Boolean(search&&!count);
+if(!group.hidden){
+visible++;
+if(location||search)group.open=true;
+}
+}
+el('stock-empty').hidden=visible!==0;
 }
 
 function inventoryKindChanged(){
