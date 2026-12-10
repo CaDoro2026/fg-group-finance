@@ -109,6 +109,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <button data-page="purchases" onclick="showPage('purchases')">Закупки</button>
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
 <button data-page="operations" onclick="showPage('operations')">Доходы и расходы</button>
+<button data-page="dollar" onclick="showPage('dollar')">Касса USD</button>
 <button data-page="cash" onclick="showPage('cash')">Кассы и остатки</button>
 <button data-page="accountability" onclick="showPage('accountability')">Под отчёт и займы</button>
 <button data-page="transfers" onclick="showPage('transfers')">Переводы между кассами</button>
@@ -310,7 +311,7 @@ start+=1000;
 return result;
 }
 
-let inventoryMovements=[];
+let inventoryMovements=[],dollarMovements=[];
 
 async function loadAll(){
 loadErrors=[];
@@ -318,7 +319,7 @@ loadErrors=[];
 projects,categories,operations,
 accounts,balances,suppliers,
 customers,budgets,transfers,
-documents,legacyDocuments,inventoryMovements
+documents,legacyDocuments,inventoryMovements,dollarMovements
 ]=await Promise.all([
 readTable('projects'),
 readTable('categories'),
@@ -331,7 +332,8 @@ readTable('project_budgets'),
 readTable('fund_transfers'),
 readTable('operation_documents'),
 readTable('documents'),
-readTable('project_inventory_movements')
+readTable('project_inventory_movements'),
+readTable('dollar_movements')
 ]);
 cashEntries=operations.filter(o=>o.purchase_is_payment||(o.cash_role&&o.cash_role!=='advance_expense'));
 operations=operations.filter(o=>!o.purchase_is_payment&&(!o.cash_role||o.cash_role==='advance_expense'));
@@ -388,6 +390,7 @@ purchases:'Закупки',
 inventory:'Склад',
 operations:'Доходы и расходы',
 cash:'Кассы и остатки',
+dollar:'Касса USD',
 transfers:'Переводы между кассами',
 accountability:'Под отчёт и займы',
 budgets:'Бюджеты',
@@ -428,6 +431,7 @@ case 'operations':renderOperations();break;
 case 'purchases':renderPurchases();break;
 case 'inventory':renderInventory();break;
 case 'cash':renderCash();break;
+case 'dollar':renderDollarWallet();break;
 case 'transfers':renderTransfers();break;
 case 'accountability':renderAccountability();break;
 case 'budgets':renderBudgets();break;
@@ -552,7 +556,7 @@ o.operation_type==='income'&&o.project_id!=null
 ),'paid_amount');
 const {rows}=companyCash();
 const allReceipts=sum(rows.filter(o=>
-o.operation_type==='income'&&o.cash_role!=='advance_return'
+o.operation_type==='income'&&!['advance_return','dollar_exchange'].includes(o.cash_role)
 ),'paid_amount');
 el('content').innerHTML=`
 <div class="panel">Всего поступило по объектам — <strong class="green">${money(receipts)}</strong></div>
@@ -566,6 +570,8 @@ el('content').innerHTML=`
 </section>
 <div class="cards">
 ${cashDepartmentLinks.map(departmentCashCard).join('')}
+<button type="button" class="card card-link" onclick="showPage('dollar')">
+<small>Касса USD</small><div class="value">${dollarMoney(dollarBalance())}</div></button>
 </div>
 <div class="cards">
 ${accountabilityCard('У сотрудников под отчётом','advance')}
@@ -901,7 +907,7 @@ ${schedule.length?`<div class="table-wrap"><table>
 onclick="openPurchasePaymentPlan(this)">Редактировать график</button></div>
 <div data-plan-form></div>
 ${history.length?`<h4>Фактические оплаты</h4><ul>${history.map(o=>`<li>${esc(o.operation_date)} ·
-${esc(accountName(o.cash_account_id))} · ${money(o.paid_amount)}</li>`).join('')}</ul>`:''}
+${esc(dollarPaymentLabel(o))} · ${money(o.paid_amount)}</li>`).join('')}</ul>`:''}
 ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" onclick="openPurchasePayment(this)">Добавить оплату</button></div>`:''}
 <div data-payment-form></div>
 </details>`;
@@ -1082,15 +1088,18 @@ card.querySelector('[data-payment-form]').innerHTML=purchasePaymentForm(key,rows
 card.querySelector('input[name="date"]').focus();
 }
 
-function purchasePaymentForm(key,rows){
-return `<form data-batch="${esc(key)}" onsubmit="event.preventDefault();savePurchasePayment(this)">
+function purchasePaymentForm(key,rows,dollars=false){
+return `<form data-batch="${esc(key)}" data-currency="${dollars?'USD':'AZN'}" onsubmit="event.preventDefault();savePurchasePayment(this)">
 <div class="formgrid">
 <div><label>Дата оплаты<input name="date" type="date" value="${today()}" required></label></div>
-<div><label>Кассовый счёт<select name="account" required>${accountOptions()}</select></label></div>
+${dollars?`<div><label>Оплатили, USD<input name="usd" type="number" min="0.01" step="0.01" required oninput="syncDollarSupplierAmount(this.form)"></label></div>
+<div><label>Курс для закрытия долга, AZN за 1 USD<input name="rate" type="number" min="0.000001" step="0.000001" required oninput="syncDollarSupplierAmount(this.form)"></label></div>
+<p class="muted" data-dollar-equivalent></p>`:
+`<div><label>Кассовый счёт<select name="account" required>${accountOptions()}</select></label></div>`}
 </div>
 <p>Распределите платёж по товарам вручную или пропорционально оставшемуся долгу.</p>
 <div class="formgrid">
-<div><label>Общая сумма для распределения<input name="paymentTotal" type="number" min="0.01" step="0.01"></label></div>
+<div><label>Общая сумма для распределения<input name="paymentTotal" ${dollars?'readonly':''} type="number" min="0.01" step="0.01"></label></div>
 <div class="actions"><button type="button" class="light" onclick="distributePurchasePayment(this.form)">Распределить пропорционально</button></div>
 </div>
 <div class="formgrid">${rows.map(o=>{
@@ -1134,10 +1143,14 @@ return;
 const button=form.querySelector('button[type="submit"]');
 button.disabled=true;
 try{
-const {error}=await db.rpc('pay_project_purchase',{
-p_batch:form.dataset.batch,p_date:form.elements.namedItem('date').value,
-p_account:form.elements.namedItem('account').value,p_allocations:allocations
-});
+const fields={p_batch:form.dataset.batch,p_date:form.elements.namedItem('date').value,
+p_allocations:allocations};
+const dollars=form.dataset.currency==='USD';
+if(dollars)form.dataset.requestId??=crypto.randomUUID();
+const {error}=dollars
+?await db.rpc('pay_purchase_in_dollars',{...fields,p_request:form.dataset.requestId,
+p_usd:form.elements.namedItem('usd').value,p_rate:form.elements.namedItem('rate').value})
+:await db.rpc('pay_project_purchase',{...fields,p_account:form.elements.namedItem('account').value});
 if(error)throw error;
 await refresh();
 notify('Оплата сохранена');
@@ -2605,7 +2618,8 @@ btn.disabled=false;
 
 function renderOperations(){
 
-const rows=[...operations,...bankFeeOperations(),...exchangeFeeOperations()].sort((a,b)=>
+const rows=[...operations,...bankFeeOperations(),...exchangeFeeOperations(),
+...dollarExchangeOperations().filter(o=>o.cash_role==='exchange_fee')].sort((a,b)=>
 String(b.operation_date).localeCompare(
 String(a.operation_date)
 ));
@@ -2719,7 +2733,8 @@ o.operation_type==='expense'
 
  ${o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
 onclick="openAdvanceFee(this.dataset.advanceId)">Открыть выдачу</button>`:o.cash_role==='exchange_fee'?
-`<button class="light" type="button" onclick="editOperation(${Number(o.origin_exchange_id)})">Открыть поступление</button>`:`
+(o.origin_exchange_id==null?`<button class="light" type="button" onclick="showPage('dollar')">Открыть кассу USD</button>`:
+`<button class="light" type="button" onclick="editOperation(${Number(o.origin_exchange_id)})">Открыть поступление</button>`):`
 <button class="light"
 onclick="editOperation(${Number(o.id)})">
 Изменить
@@ -2836,9 +2851,194 @@ showPage('accountability');
 editCashEntry(id);
 }
 
+const dollarLabels={
+receipt:'Приход долларов',exchange:'Обмен USD → AZN',advance:'Выдали под отчёт',
+supplier:'Оплатили поставщику',advance_return:'Вернули подотчётные USD',advance_report:'Отчёт по выдаче USD'
+};
+
+function dollarMoney(value){
+return n(value).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' USD';
+}
+
+function dollarDelta(o){
+if(o.kind==='advance_report')return 0;
+return (o.kind==='receipt'||o.kind==='advance_return'?1:-1)*n(o.usd);
+}
+
+function dollarBalance(){
+return round(dollarMovements.reduce((total,o)=>total+dollarDelta(o),0));
+}
+
+function dollarAdvanceBalance(entry){
+return round(n(entry.usd)-sum(dollarMovements.filter(o=>same(o.source_id,entry.id)),'usd'));
+}
+
+function dollarExchangeAmounts(usd,rate,percent){
+const gross=round(n(usd)*n(rate));
+const fee=round(gross*n(percent)/100);
+return {gross,fee,net:round(gross-fee)};
+}
+
+function dollarExchangeOperations(){
+return dollarMovements.filter(o=>o.kind==='exchange').flatMap(o=>{
+const {gross,fee}=dollarExchangeAmounts(o.usd,o.rate,o.fee_percent);
+const base={operation_date:o.movement_date,created_at:o.creation_time,cash_account_id:o.account_id,
+description:dollarMoney(o.usd)+' · '+o.person,partner_name:o.person};
+return [{...base,id:'dollar-in-'+o.id,operation_type:'income',cash_role:'dollar_exchange',
+paid_amount:gross,amount:gross,exchange_fee_amount:fee},
+...(fee>0?[{...base,id:'dollar-fee-'+o.id,operation_type:'expense',cash_role:'exchange_fee',
+paid_amount:fee,amount:fee,client_amount:0,work_status:'completed'}]:[])];
+});
+}
+
+function dollarPaymentLabel(o){
+if(o.dollar_movement_id==null)return accountName(o.cash_account_id);
+const movement=dollarMovements.find(x=>same(x.id,o.dollar_movement_id));
+return movement?'Касса USD · '+dollarMoney(movement.usd):'Касса USD';
+}
+
+function renderDollarWallet(){
+const bills=new Map();
+for(const o of operations){
+if(!o.purchase_batch_id)continue;
+const items=bills.get(o.purchase_batch_id)??[];
+items.push(o);
+bills.set(o.purchase_batch_id,items);
+}
+const openBills=[...bills].filter(([,rows])=>sum(rows,'amount')>sum(rows,'paid_amount'));
+const advances=dollarMovements.filter(o=>o.kind==='advance');
+el('content').innerHTML=`
+<section class="panel">
+<h3>Остаток в кассе USD</h3>
+<div class="value">${dollarMoney(dollarBalance())}</div>
+</section>
+<section class="panel">
+<h3>Новая операция</h3>
+<form id="dollar-entry" class="formgrid" onsubmit="event.preventDefault();saveDollarMovement(this)">
+<div><label for="dollar-kind">Операция</label><select id="dollar-kind" onchange="dollarKindChanged()">
+${Object.entries(dollarLabels).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}
+</select></div>
+<div id="dollar-date-field"><label for="dollar-date">Дата</label><input type="date" id="dollar-date" value="${today()}"></div>
+<div id="dollar-usd-field"><label for="dollar-usd">Сумма, USD</label><input type="number" min="0.01" step="0.01" id="dollar-usd" oninput="updateDollarExchange()"></div>
+<div id="dollar-person-field"><label id="dollar-person-label" for="dollar-person">От кого получили</label><input id="dollar-person"></div>
+<div class="hidden" id="dollar-source-field"><label for="dollar-source">Выдача под отчёт</label><select id="dollar-source">
+<option value="">Выберите выдачу</option>
+${advances.filter(o=>dollarAdvanceBalance(o)>0).map(o=>`<option value="${esc(o.id)}">${esc(o.person)} · ${esc(o.movement_date)} · осталось ${dollarMoney(dollarAdvanceBalance(o))}</option>`).join('')}
+</select></div>
+<div class="hidden" id="dollar-exchange-fields">
+<label for="dollar-rate">Курс, AZN за 1 USD</label><input type="number" min="0.000001" step="0.000001" id="dollar-rate" oninput="updateDollarExchange()">
+<label for="dollar-fee">Комиссия за обмен, %</label><input type="number" min="0" max="100" step="0.0001" id="dollar-fee" value="0" oninput="updateDollarExchange()">
+<label for="dollar-account">Куда зачислить манаты</label><select id="dollar-account">${accountOptions()}</select>
+<p id="dollar-exchange-total" class="muted"></p>
+</div>
+<div id="dollar-project-field"><label for="dollar-project">Объект</label><select id="dollar-project">${projectOptions(null)}</select></div>
+<div id="dollar-comment-field"><label for="dollar-comment">Комментарий</label><input id="dollar-comment"></div>
+<div class="actions full" id="dollar-save-field"><button type="submit" class="gold">Сохранить операцию</button></div>
+</form>
+<div class="hidden" id="dollar-supplier-panel">
+<div class="actions"><div><label for="dollar-bill">Поставщик и счёт</label><select id="dollar-bill">
+<option value="">Выберите счёт с долгом</option>
+${openBills.map(([id,rows])=>`<option value="${esc(id)}">${esc(rows[0].partner_name)} · ${esc(rows[0].document_number||rows[0].operation_date)} ·
+${money(round(sum(rows,'amount')-sum(rows,'paid_amount')))}</option>`).join('')}</select></div>
+<button type="button" class="gold" onclick="openDollarSupplierPayment()">К оплате</button></div>
+<div id="dollar-supplier-form"></div>
+</div>
+</section>
+<section class="panel">
+<h3>Выдачи под отчёт в USD</h3>
+<div class="table-wrap"><table><thead><tr><th>Дата</th><th>Кому</th><th>Выдано</th><th>Остаток под отчётом</th></tr></thead>
+<tbody>${advances.map(o=>`<tr><td>${esc(o.movement_date)}</td><td>${esc(o.person)}</td>
+<td>${dollarMoney(o.usd)}</td><td>${dollarMoney(dollarAdvanceBalance(o))}</td></tr>`).join('')||
+'<tr><td colspan="4">Выдач пока нет</td></tr>'}</tbody></table></div>
+</section>
+<section class="panel">
+<h3>История операций в USD</h3>
+<div class="table-wrap"><table><thead><tr><th>Дата</th><th>Операция</th><th>Кто / банк</th><th>Объект</th><th>Сумма USD</th><th>Куда зачислено / учтено</th><th>Комментарий</th></tr></thead>
+<tbody>${dollarMovements.slice().reverse().map(o=>{
+const fx=dollarExchangeAmounts(o.usd,o.rate,o.fee_percent);
+return `<tr><td>${esc(o.movement_date)}</td><td>${dollarLabels[o.kind]}</td><td>${esc(o.person)}</td><td>${esc(projectName(o.project_id))}</td>
+<td>${dollarMoney(o.usd)}</td><td>${o.kind==='exchange'?`${esc(accountName(o.account_id))} · ${money(fx.net)} · комиссия ${money(fx.fee)} (${n(o.fee_percent)}%)`:
+o.kind==='supplier'?'В счёт долга · '+money(fx.gross):'—'}</td><td>${esc(o.comment??'')}</td></tr>`;
+}).join('')||'<tr><td colspan="7">Операций пока нет</td></tr>'}</tbody></table></div>
+</section>`;
+dollarKindChanged();
+}
+
+function dollarKindChanged(){
+const kind=val('dollar-kind');
+const supplier=kind==='supplier';
+const linked=['advance_report','advance_return'].includes(kind);
+const visible={
+'dollar-date-field':!supplier,'dollar-usd-field':!supplier,
+'dollar-person-field':!supplier&&!linked,'dollar-source-field':linked,
+'dollar-exchange-fields':kind==='exchange','dollar-project-field':!supplier&&kind!=='exchange',
+'dollar-comment-field':!supplier,'dollar-save-field':!supplier,'dollar-supplier-panel':supplier
+};
+for(const [id,show] of Object.entries(visible))el(id).classList.toggle('hidden',!show);
+el('dollar-person-label').textContent=kind==='exchange'?'Банк или обменник':kind==='advance'?'Кому выдали':'От кого получили';
+if(kind==='exchange')updateDollarExchange();
+}
+
+function updateDollarExchange(){
+const fx=dollarExchangeAmounts(val('dollar-usd'),val('dollar-rate'),val('dollar-fee'));
+el('dollar-exchange-total').textContent='По курсу: '+money(fx.gross)+' · Комиссия: '+money(fx.fee)+' · В кассу: '+money(fx.net);
+}
+
+async function saveDollarMovement(form){
+const kind=val('dollar-kind');
+if(kind==='supplier')return;
+const amount=Number(val('dollar-usd'));
+const date=val('dollar-date');
+const isExchange=kind==='exchange';
+const rate=isExchange?Number(val('dollar-rate')):null;
+const fee=isExchange?Number(val('dollar-fee')):0;
+const account=isExchange?val('dollar-account'):'';
+const linked=['advance_report','advance_return'].includes(kind);
+const source=linked?dollarMovements.find(o=>same(o.id,val('dollar-source'))&&o.kind==='advance'):null;
+const person=linked?source?.person:val('dollar-person').trim();
+if(!date||!person||!(amount>0)||round(amount)!==amount||
+(isExchange&&(!account||!(rate>0)||Math.round(rate*1e6)/1e6!==rate||
+!(fee>=0&&fee<=100)||Math.round(fee*1e4)/1e4!==fee))){
+notify('Проверьте дату, сумму, получателя, курс и процент комиссии','error');
+return;
+}
+const button=form.querySelector('button[type="submit"]');
+form.dataset.requestId??=crypto.randomUUID();
+button.disabled=true;
+try{
+const {error}=await db.from('dollar_movements').insert({
+request_id:form.dataset.requestId,movement_date:date,kind,usd:amount,
+rate,fee_percent:fee,account_id:account||null,source_id:source?.id??null,
+project_id:isExchange?null:val('dollar-project')||null,person,comment:val('dollar-comment').trim()||null
+});
+if(error)throw error;
+await refresh();
+notify('Операция в USD сохранена');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+function openDollarSupplierPayment(){
+const batch=val('dollar-bill');
+if(!batch){notify('Выберите счёт поставщика','error');return;}
+const rows=operations.filter(o=>o.purchase_batch_id===batch&&n(o.amount)>n(o.paid_amount));
+if(!rows.length){notify('По счёту нет долга','error');return;}
+el('dollar-supplier-form').innerHTML=purchasePaymentForm(batch,rows,true);
+el('dollar-supplier-form').querySelector('input[name="usd"]').focus();
+}
+
+function syncDollarSupplierAmount(form){
+const gross=dollarExchangeAmounts(form.elements.namedItem('usd').value,form.elements.namedItem('rate').value,0).gross;
+form.elements.namedItem('paymentTotal').value=gross>0?gross:'';
+form.querySelector('[data-dollar-equivalent]').textContent='В счёт долга: '+money(gross);
+}
+
 function companyCash(){
 const opening=sum(accounts,'opening_balance');
-const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id),...cashEntries,...bankFeeOperations(),...exchangeFeeOperations()]
+const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id),...cashEntries.filter(o=>o.dollar_movement_id==null),...bankFeeOperations(),...exchangeFeeOperations(),...dollarExchangeOperations()]
 .filter(o=>['income','expense'].includes(o.operation_type)&&n(o.paid_amount)!==0);
 const {received,paid}=summary(rows);
 return {opening,received,paid,rows,total:round(opening+received-paid)};
@@ -2864,7 +3064,8 @@ loan:'Получили в долг',
 loan_repayment:'Вернули заём',
 deposit:'Выдали депозит',
 bank_fee:'Комиссия банка',
-exchange_fee:'Комиссия за обмен валюты'
+exchange_fee:'Комиссия за обмен валюты',
+dollar_exchange:'Обмен USD → AZN'
 };
 
 function cashPersonKey(name){
@@ -4779,7 +4980,7 @@ el('content').insertAdjacentHTML('afterbegin',`
 <div id="receipt-trace-filters"></div>
 <div id="receipt-trace-content"></div>
 </section>`);
-const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries,...bankFeeOperations()]});
+const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries.filter(o=>o.dollar_movement_id==null),...bankFeeOperations(),...dollarExchangeOperations().filter(o=>o.cash_role==='dollar_exchange')]});
 const readable=value=>money(value/100);
 el('receipt-trace-filters').innerHTML=traced.length?receiptTraceFilterForm(
 'касса поступления',traced.map(r=>r.account||'Касса не указана'),'Поиск по сумме, плательщику и описанию'
@@ -4837,6 +5038,7 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 <p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
 <div class="actions">
 <button class="gold" id="cash-flow-export" onclick="previewStatement('cashflow')">Движение денег</button>
+<button class="gold" onclick="previewStatement('dollars')">Движение USD</button>
 <button class="gold" onclick="previewStatement('deposits')">Депозиты</button>
 <button class="gold" onclick="previewStatement('office')">Расходы офиса</button>
 <button class="gold" onclick="previewStatement('salary')">Зарплата</button>
@@ -4950,8 +5152,28 @@ supplierPayments:[
 (!selected||normalize(o.partner_name)===normalize(selected))&&(!from||o.operation_date>=from)&&(!to||o.operation_date<=to))
 .sort((a,b)=>String(a.operation_date).localeCompare(String(b.operation_date)))
 .map(o=>[o.partner_name,o.operation_date,allRows.find(line=>line.purchase_batch_id===o.purchase_batch_id)?.document_number||'',
-accountName(o.cash_account_id),n(o.paid_amount)])
+dollarPaymentLabel(o),n(o.paid_amount)])
 ]
+};
+}
+
+function dollarCashStatement(from,to){
+const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
+const rows=dollarMovements.filter(o=>inPeriod(o.movement_date)).sort((a,b)=>a.movement_date.localeCompare(b.movement_date));
+const opening=from?round(dollarMovements.filter(o=>o.movement_date<from).reduce((t,o)=>t+dollarDelta(o),0)):0;
+const net=round(rows.reduce((t,o)=>t+dollarDelta(o),0));
+return {
+title:'Движение USD',
+headings:['Дата','Операция','Кто / банк','Объект','Сумма, USD','Движение кассы, USD','Курс','Комиссия, %','Комиссия, AZN','Зачислено / погашено, AZN','Касса AZN','Комментарий'],
+rows:rows.map(o=>{
+const fx=dollarExchangeAmounts(o.usd,o.rate,o.fee_percent);
+return [o.movement_date,dollarLabels[o.kind],o.person,projectName(o.project_id),n(o.usd),
+dollarDelta(o),o.rate==null?'':n(o.rate),o.kind==='exchange'?n(o.fee_percent):'',
+o.kind==='exchange'?fx.fee:'',o.kind==='exchange'?fx.net:o.kind==='supplier'?fx.gross:'',
+o.account_id==null?'':accountName(o.account_id),o.comment||''];
+}),
+totals:['Итого движения','','','','',net],
+summary:[['Показатель','USD'],['Остаток на начало',opening],['Остаток на конец',round(opening+net)]]
 };
 }
 
@@ -4964,6 +5186,7 @@ const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.
 switch(kind){
 case 'suppliers':return supplierStatement(from,to,val('statement-supplier'));
 case 'cashflow':return cashFlowStatement(from,to);
+case 'dollars':return dollarCashStatement(from,to);
 case 'deposits':{
 const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
 return {
