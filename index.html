@@ -375,6 +375,7 @@ if(error){
 notify(error.message,'error');
 return;
 }
+try{sessionStorage.removeItem(navigationStorageKey);}catch{}
 location.reload();
 }
 
@@ -385,7 +386,7 @@ el('content').textContent='Загрузка данных...';
 await loadAll();
 const department=cashDepartmentLinks.find(([,hash])=>location.hash===hash);
 if(department)openCashBreakdown(null,department[0]);
-else showPage('dashboard');
+else restorePage();
 }
 
 async function refresh(){
@@ -412,11 +413,41 @@ reports:'Отчёты Excel'
 };
 
 let activeCashDepartment='';
+const navigationStorageKey='fng-finance-active-page';
+
+function restorePage(){
+let saved;
+try{saved=JSON.parse(sessionStorage.getItem(navigationStorageKey)||'null');}catch{}
+if(!saved||!Object.hasOwn(pageNames,saved.page)){
+showPage('dashboard');
+return;
+}
+activeProject=saved.page==='projects'&&saved.project!=null
+?projects.find(project=>same(project.id,saved.project))?.id??null
+:null;
+const department=saved.page==='cash'&&cashDepartmentLinks.some(([name])=>name===saved.department)
+?saved.department:'';
+showPage(saved.page,department);
+}
+
+function rememberPage(){
+try{
+sessionStorage.setItem(navigationStorageKey,JSON.stringify({
+page:currentPage,project:currentPage==='projects'?activeProject:null,
+department:currentPage==='cash'?activeCashDepartment:''
+}));
+}catch{}
+}
 
 function showPage(page,cashDepartment=''){
+const linkedDepartment=cashDepartmentLinks.find(([,hash])=>location.hash===hash);
+if(linkedDepartment&&(page!=='cash'||cashDepartment!==linkedDepartment[0])){
+history.replaceState(history.state,'',location.pathname+location.search);
+}
 activeCashDepartment=cashDepartment;
 editingCashEntryId=null;
 currentPage=page;
+rememberPage();
 editingOperation=null;
 editingTransfer=null;
 el('message').innerHTML='';
