@@ -2979,7 +2979,7 @@ ${money(round(sum(rows,'amount')-sum(rows,'paid_amount')))}</option>`).join('')}
 <div class="table-wrap"><table><thead><tr><th>Дата</th><th>Операция</th><th>Кто / банк</th><th>Объект</th><th>Сумма USD</th><th>Куда зачислено / учтено</th><th>Комментарий</th></tr></thead>
 <tbody>${dollarMovements.slice().reverse().map(o=>{
 const fx=dollarExchangeAmounts(o.usd,o.rate,o.fee_percent);
-return `<tr><td>${esc(o.movement_date)}</td><td>${dollarLabels[o.kind]}</td><td>${esc(o.person)}</td><td>${esc(projectName(o.project_id))}</td>
+return `<tr data-dollar-movement="${esc(o.id)}"><td>${esc(o.movement_date)}</td><td>${dollarLabels[o.kind]}</td><td>${esc(o.person)}</td><td>${esc(projectName(o.project_id))}</td>
 <td>${dollarMoney(o.usd)}</td><td>${o.kind==='exchange'?`${esc(accountName(o.account_id))} · ${money(fx.net)} · комиссия ${money(fx.fee)} (${n(o.fee_percent)}%)`:
 o.kind==='supplier'?'В счёт долга · '+money(fx.gross):'—'}</td><td>${esc(o.comment??'')}</td></tr>`;
 }).join('')||'<tr><td colspan="7">Операций пока нет</td></tr>'}</tbody></table></div>
@@ -5091,19 +5091,19 @@ const amount=n(operation.paid_amount);
 if(from&&date&&date<from)before+=income?amount:-amount;
 if(!inPeriod(date))continue;
 const account=operation.cash_account_id==null?'Касса не указана':accountName(operation.cash_account_id);
-movements.push([
+movements.push(reportRow([
 date,cashMovementLabel(operation),projectName(operation.project_id),
 operation.partner_name,operation.description,
 income?'':account,income?account:'',
 income?amount:0,income?0:amount,0
-]);
+],operation));
 }
 for(const transfer of transfers){
 if(!inPeriod(transfer.transfer_date||''))continue;
-movements.push([
+movements.push(reportRow([
 transfer.transfer_date,'Перевод между кассами','','',transfer.comment,
 accountName(transfer.from_account_id),accountName(transfer.to_account_id),0,0,n(transfer.amount)
-]);
+],transfer,'transfer'));
 }
 movements.sort((a,b)=>String(a[0]??'').localeCompare(String(b[0]??'')));
 const [received,spent,moved]=[7,8,9].map(i=>round(movements.reduce((total,row)=>total+row[i],0)));
@@ -5156,8 +5156,8 @@ totals.set(key,item);
 return {
 title:'Поставщики',
 headings:['Поставщик','Дата начисления','Номер счёта','Объект','Товар или расход','Начислено, AZN','Оплачено, AZN','Долг, AZN'],
-rows:rows.map(o=>[o.partner_name,o.operation_date,o.document_number||'',projectName(o.project_id),o.description,
-n(o.amount),n(o.paid_amount),round(n(o.amount)-n(o.paid_amount))]),
+rows:rows.map(o=>reportRow([o.partner_name,o.operation_date,o.document_number||'',projectName(o.project_id),o.description,
+n(o.amount),n(o.paid_amount),round(n(o.amount)-n(o.paid_amount))],o)),
 totals:['Итого по строкам','','','','',sum(rows,'amount'),sum(rows,'paid_amount'),round(sum(rows,'amount')-sum(rows,'paid_amount'))],
 summaryTitle:'Текущий баланс',
 summary:[['Поставщик','Начислено за всё время, AZN','Оплачено за всё время, AZN','Текущий долг, AZN'],
@@ -5167,15 +5167,15 @@ supplierPlan:[
 ...allRows.filter(o=>o.purchase_batch_id&&o.purchase_payment_plan?.length).flatMap(o=>
 purchasePaymentSchedule(o.purchase_payment_plan,sum(allRows.filter(line=>line.purchase_batch_id===o.purchase_batch_id),'paid_amount'))
 .filter(entry=>(!from||entry.date>=from)&&(!to||entry.date<=to))
-.map(entry=>[o.partner_name,o.document_number||'',entry.date,entry.amount,entry.remaining]))
+.map(entry=>reportRow([o.partner_name,o.document_number||'',entry.date,entry.amount,entry.remaining],o)))
 ],
 supplierPayments:[
 ['Поставщик','Дата оплаты','Счёт','Касса','Оплачено, AZN'],
 ...cashEntries.filter(o=>o.purchase_is_payment&&allowed.has(normalize(o.partner_name))&&
 (!selected||normalize(o.partner_name)===normalize(selected))&&(!from||o.operation_date>=from)&&(!to||o.operation_date<=to))
 .sort((a,b)=>String(a.operation_date).localeCompare(String(b.operation_date)))
-.map(o=>[o.partner_name,o.operation_date,allRows.find(line=>line.purchase_batch_id===o.purchase_batch_id)?.document_number||'',
-dollarPaymentLabel(o),n(o.paid_amount)])
+.map(o=>reportRow([o.partner_name,o.operation_date,allRows.find(line=>line.purchase_batch_id===o.purchase_batch_id)?.document_number||'',
+dollarPaymentLabel(o),n(o.paid_amount)],o))
 ]
 };
 }
@@ -5190,10 +5190,10 @@ title:'Движение USD',
 headings:['Дата','Операция','Кто / банк','Объект','Сумма, USD','Движение кассы, USD','Курс','Комиссия, %','Комиссия, AZN','Зачислено / погашено, AZN','Касса AZN','Комментарий'],
 rows:rows.map(o=>{
 const fx=dollarExchangeAmounts(o.usd,o.rate,o.fee_percent);
-return [o.movement_date,dollarLabels[o.kind],o.person,projectName(o.project_id),n(o.usd),
+return reportRow([o.movement_date,dollarLabels[o.kind],o.person,projectName(o.project_id),n(o.usd),
 dollarDelta(o),o.rate==null?'':n(o.rate),o.kind==='exchange'?n(o.fee_percent):'',
 o.kind==='exchange'?fx.fee:'',o.kind==='exchange'?fx.net:o.kind==='supplier'?fx.gross:'',
-o.account_id==null?'':accountName(o.account_id),o.comment||''];
+o.account_id==null?'':accountName(o.account_id),o.comment||''],o,'dollar');
 }),
 totals:['Итого движения','','','','',net],
 summary:[['Показатель','USD'],['Остаток на начало',opening],['Остаток на конец',round(opening+net)]]
@@ -5215,8 +5215,8 @@ const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_d
 return {
 title:'Депозиты',
 headings:['Дата','Получатель','Касса','Способ оплаты','Комментарий','Выдано, AZN'],
-rows:rows.map(o=>[o.operation_date,o.partner_name,accountName(o.cash_account_id),
-o.payment_method,o.description,n(o.paid_amount)]),
+rows:rows.map(o=>reportRow([o.operation_date,o.partner_name,accountName(o.cash_account_id),
+o.payment_method,o.description,n(o.paid_amount)],o)),
 totals:['Итого','','','','',sum(rows,'paid_amount')]
 };
 }
@@ -5238,9 +5238,8 @@ return salaryWords.test(text);
 return {
 title:office?(unpaidOnly?'Расходы офиса к оплате':'Расходы офиса'):rent?'Аренда офиса':'Зарплата',
 headings:['Дата','Объект','Категория','Описание','Получатель','Касса','Статус','Сумма, AZN','Оплачено, AZN',...(office?['Осталось оплатить, AZN']:[])],
-operationLinks:office?rows.map(o=>round(n(o.amount)-n(o.paid_amount))>0?o.id:null):[],
-rows:rows.map(o=>[o.operation_date,projectName(o.project_id),categoryName(o.category_id),
-o.description,o.partner_name,accountName(o.cash_account_id),executionStatus(o),n(o.amount),n(o.paid_amount),...(office?[Math.max(0,round(n(o.amount)-n(o.paid_amount)))]:[])]),
+rows:rows.map(o=>reportRow([o.operation_date,projectName(o.project_id),categoryName(o.category_id),
+o.description,o.partner_name,accountName(o.cash_account_id),executionStatus(o),n(o.amount),n(o.paid_amount),...(office?[Math.max(0,round(n(o.amount)-n(o.paid_amount)))]:[])],o)),
 totals:['Итого','','','','','','',sum(rows,'amount'),sum(rows,'paid_amount'),
 ...(office?[round(rows.reduce((total,o)=>total+Math.max(0,round(n(o.amount)-n(o.paid_amount))),0))]:[])]
 };
@@ -5252,8 +5251,8 @@ const linked=[...operations,...cashEntries].filter(link=>
 same(link.cash_source_id,o.id)&&(!to||link.operation_date<=to));
 const spent=sum(linked.filter(link=>link.cash_role==='advance_expense'),'paid_amount');
 const returned=sum(linked.filter(link=>link.cash_role==='advance_return'),'paid_amount');
-return [o.operation_date,o.partner_name,accountName(o.cash_account_id),o.description,
-n(o.paid_amount),spent,returned,round(n(o.paid_amount)-spent-returned),n(o.bank_fee_amount)];
+return reportRow([o.operation_date,o.partner_name,accountName(o.cash_account_id),o.description,
+n(o.paid_amount),spent,returned,round(n(o.paid_amount)-spent-returned),n(o.bank_fee_amount)],o);
 });
 return {
 title:'Выдачи под отчёт',
@@ -5267,25 +5266,72 @@ const rows=transfers.filter(t=>inPeriod(t.transfer_date)).sort(byDate('transfer_
 return {
 title:'Переводы между кассами',
 headings:['Дата','Из кассы','В кассу','Способ оплаты','Комментарий','Переведено, AZN'],
-rows:rows.map(t=>[t.transfer_date,accountName(t.from_account_id),
-accountName(t.to_account_id),t.payment_method,t.comment,n(t.amount)]),
+rows:rows.map(t=>reportRow([t.transfer_date,accountName(t.from_account_id),
+accountName(t.to_account_id),t.payment_method,t.comment,n(t.amount)],t,'transfer')),
 totals:['Итого','','','','',sum(rows,'amount')]
 };
 }
 }
 }
 
-function openOfficeExpenseFromReport(id){
-const operation=operations.find(o=>same(o.id,id));
-if(!operation){notify('Расход не найден','error');return;}
-showPage('operations');
+const reportRowTargets=new WeakMap();
+const reportSheetTargets=new WeakMap();
+
+function reportRow(values,operation,kind='operation'){
+let id=operation.id;
+if(kind==='operation'){
 if(operation.purchase_batch_id){
+kind=!operation.purchase_is_payment&&round(n(operation.amount)-n(operation.paid_amount))>0?'purchaseDue':'purchase';
+id=operation.purchase_batch_id;
+}else if(operation.origin_advance_id!=null||operation.cash_source_id!=null||
+['advance','loan','deposit'].includes(operation.cash_role)){
+kind='accountability';
+id=operation.origin_advance_id??operation.cash_source_id??id;
+}else if(operation.origin_exchange_id!=null){
+id=operation.origin_exchange_id;
+}else if(String(id).startsWith('dollar-')){
+kind='dollar';
+id=String(id).split('-').at(-1);
+}
+}
+if(id!=null)reportRowTargets.set(values,{kind,id});
+return values;
+}
+
+function openReportSource(button){
+const {sourceKind:kind,sourceId:id}=button.dataset;
+if(kind==='purchaseDue'){
+showPage('operations');
 const invoice=el('supplier-payment-invoice');
 if(!invoice){notify('По этому счёту нет доступной оплаты','error');return;}
-invoice.value=operation.purchase_batch_id;
+invoice.value=id;
 selectSupplierPaymentInvoice();
 return;
 }
+if(kind==='purchase'){
+showPage('purchases');
+const bill=Array.from(el('content').querySelectorAll('[data-purchase-bill]'))
+.find(row=>row.dataset.purchaseBill===id);
+if(bill){bill.open=true;bill.scrollIntoView({block:'start'});}
+else notify('Счёт не найден','error');
+return;
+}
+if(kind==='transfer'){
+showPage('transfers');
+editTransfer({dataset:{transferId:id}});
+return;
+}
+if(kind==='accountability'){openAdvanceFee(id);return;}
+if(kind==='dollar'){
+showPage('dollar');
+const row=Array.from(el('content').querySelectorAll('[data-dollar-movement]'))
+.find(item=>item.dataset.dollarMovement===id);
+if(row)row.scrollIntoView({block:'center'});
+return;
+}
+const operation=operations.find(o=>same(o.id,id));
+if(!operation){notify('Операция не найдена','error');return;}
+showPage('operations');
 editOperation(operation.id);
 el('opPaid').focus();
 }
@@ -5303,17 +5349,20 @@ panel.innerHTML=`<h3>${esc(title)}</h3>
 ${officeFilter?`<button type="button" class="light" data-office-unpaid>${officeFilter.unpaidOnly?'Показать все расходы офиса':'Есть остаток к оплате'}</button>`:''}</div>
 ${officeFilter?.empty?'<p class="muted">За выбранный период расходов с остатком к оплате нет.</p>':''}
 ${workbook.SheetNames.map((name,index)=>{
-const rows=XLSX.utils.sheet_to_json(workbook.Sheets[name],{header:1,defval:'',raw:false,blankrows:false});
+const sheet=workbook.Sheets[name];
+const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',raw:false,blankrows:true});
 const [first,...rest]=rows;
-const links=index===0?officeFilter?.operationLinks:null;
+const links=reportSheetTargets.get(sheet);
+const showLinks=links?.some(Boolean);
 return `<details class="panel" ${index===0?'open':''}>
 <summary>${esc(name)}</summary>
 ${first?`<div class="table-wrap"><table>
 <thead><tr>${first.map(cell=>`<th scope="col">${esc(cell)}</th>`).join('')}
-${links?'<th scope="col">Действие</th>':''}</tr></thead>
+${showLinks?'<th scope="col">Действие</th>':''}</tr></thead>
 <tbody>${rest.map((row,rowIndex)=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}
-${links?`<td>${links[rowIndex]!=null?`<button type="button" class="project-link"
-data-office-expense-id="${esc(links[rowIndex])}" onclick="openOfficeExpenseFromReport(this.dataset.officeExpenseId)">Открыть расход</button>`:''}</td>`:''}
+${showLinks?`<td>${links[rowIndex+1]?`<button type="button" class="project-link"
+data-source-kind="${esc(links[rowIndex+1].kind)}" data-source-id="${esc(links[rowIndex+1].id)}"
+onclick="openReportSource(this)">Открыть запись</button>`:''}</td>`:''}
 </tr>`).join('')}</tbody>
 </table></div>`:'<p>Нет строк</p>'}
 </details>`;
@@ -5332,7 +5381,7 @@ if(typeof XLSX==='undefined'){
 notify('Не удалось загрузить экспорт Excel. Обновите страницу.','error');
 return;
 }
-// The customer report is supplied by client-report.js. Capture its workbook
+// Capture the workbook produced by the report builders
 // during the synchronous build and restore the download before showing it.
 const writeFile=XLSX.writeFile;
 let report;
@@ -5375,7 +5424,7 @@ if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счет
 if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
 showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx',
-kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length,operationLinks:statement.operationLinks}:null);
+kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length}:null);
 }
 
 function renderReports(){
@@ -5493,7 +5542,7 @@ return [
 'Статус исполнения'
 ],
 
-...expenses.map(o=>[
+...expenses.map(o=>reportRow([
 
 o.operation_date,
 projectName(o.project_id),
@@ -5505,7 +5554,7 @@ o.client_unit_price??'',
 o.client_amount??'',
 executionStatus(o)
 
-])
+],o))
 
 ];
 
@@ -5515,10 +5564,10 @@ return [
 
 ['Объект',...expenseColumns.map(c=>c[0])],
 
-...expenses.map(o=>[
+...expenses.map(o=>reportRow([
 projectName(o.project_id),
 ...expenseColumns.map(c=>c[1](o))
-])
+],o))
 
 ];
 
@@ -5527,6 +5576,7 @@ projectName(o.project_id),
 function addExcelSheet(wb,name,data){
 
 const ws=XLSX.utils.aoa_to_sheet(data);
+reportSheetTargets.set(ws,data.map(row=>reportRowTargets.get(row)));
 
 const count=data[0]?.length||1;
 
@@ -5676,13 +5726,13 @@ const incomeData=clientOnly
 
 ['Дата','Объект','Получено AZN'],
 
-...incomes.map(o=>[
+...incomes.map(o=>reportRow([
 
 o.operation_date,
 projectName(o.project_id),
 n(o.paid_amount)
 
-])
+],o))
 
 ]
 :[
@@ -5698,7 +5748,7 @@ n(o.paid_amount)
 'Способ оплаты'
 ],
 
-...incomes.map(o=>[
+...incomes.map(o=>reportRow([
 
 o.operation_date,
 projectName(o.project_id),
@@ -5709,7 +5759,7 @@ n(o.amount),
 n(o.paid_amount),
 o.payment_method
 
-])
+],o))
 
 ];
 
@@ -5750,7 +5800,7 @@ addExcelSheet(wb,'Без документов',[
 
 ...expenses.filter(o=>
 !docsFor(o.id).length
-).map(o=>[
+).map(o=>reportRow([
 
 o.operation_date,
 projectName(o.project_id),
@@ -5760,7 +5810,7 @@ n(o.amount),
 n(o.paid_amount),
 executionStatus(o)
 
-])
+],o))
 
 ]);
 
@@ -5777,7 +5827,7 @@ addExcelSheet(wb,'Долги поставщикам',[
 
 ...expenses.filter(o=>
 n(o.amount)>n(o.paid_amount)
-).map(o=>[
+).map(o=>reportRow([
 
 projectName(o.project_id),
 o.partner_name,
@@ -5786,7 +5836,7 @@ n(o.amount),
 n(o.paid_amount),
 round(n(o.amount)-n(o.paid_amount))
 
-])
+],o))
 
 ]);
 
@@ -5803,7 +5853,7 @@ addExcelSheet(wb,'Ожидаемые оплаты',[
 
 ...expenses.filter(o=>
 clientOutstanding(o)>0
-).map(o=>[
+).map(o=>reportRow([
 
 projectName(o.project_id),
 o.description,
@@ -5812,7 +5862,7 @@ clientReceived(o),
 clientOutstanding(o),
 executionStatus(o)
 
-])
+],o))
 
 ]);
 
@@ -6212,6 +6262,550 @@ el('loginMsg').textContent=e.message;
 initializeApp();
 
 </script>
-<script src="client-report.js?v=20261208"></script>
+<script>
+(function(){
+
+const oldPrintReport=printReport;
+const oldExportReport=exportReport;
+
+function clientReportInfo(){
+
+const selection=reportSelection();
+
+if(loadErrors.length){
+notify('Данные загружены не полностью','error');
+return null;
+}
+
+if(selection.from&&selection.to&&
+selection.from>selection.to){
+notify('Проверьте даты отчёта','error');
+return null;
+}
+
+const rows=reportRows(
+selection.project,
+selection.from,
+selection.to
+).filter(o=>o.project_id!=null);
+
+const expenses=rows.filter(o=>
+o.operation_type==='expense');
+
+const incomes=rows.filter(o=>
+o.operation_type==='income');
+
+const groups=[
+
+{
+name:'Фактические расходы по ценам заказчика',
+short:'Фактические расходы',
+color:'#23865b',
+background:'#e8f6ee',
+rows:expenses.filter(o=>
+o.work_status!=='planned')
+},
+
+{
+name:'Запланированные работы и материалы',
+short:'В ожидании',
+color:'#a51d1d',
+background:'#ffe2e2',
+rows:expenses.filter(o=>
+o.work_status==='planned')
+}
+
+];
+
+groups.forEach(g=>{
+g.total=sum(g.rows,'client_amount');
+});
+
+const total=sum(expenses,'client_amount');
+const received=sum(incomes,'paid_amount');
+const spent=groups[0].total;
+const waiting=groups[1].total;
+
+return {
+selection,
+groups,
+incomes,
+total,
+received,
+spent,
+waiting,
+clientBalance:round(received-spent),
+balance:round(total-received),
+missing:expenses.filter(o=>
+o.client_amount==null).length,
+title:selection.project
+?projectName(selection.project)
+:'Все объекты'
+};
+
+}
+
+function clientTotals(r){
+
+return [
+
+['Получено от заказчика',
+r.received],
+
+['Потрачено по ценам заказчика',
+r.spent],
+
+['Остаток заказчика',
+r.clientBalance],
+
+['В ожидании',
+r.waiting],
+
+['Общая стоимость',
+r.total],
+
+[r.balance<0?'Переплата':
+'Осталось получить от заказчика',
+Math.abs(r.balance)]
+
+];
+
+}
+
+function clientTableData(rows){
+
+return [
+
+[
+'Дата',
+'Объект',
+'Категория',
+'Наименование',
+'Количество',
+'Ед. изм.',
+'Цена за единицу',
+'Стоимость AZN'
+],
+
+...rows.map(o=>reportRow([
+
+o.operation_date,
+projectName(o.project_id),
+categoryName(o.category_id),
+o.description,
+o.quantity??'',
+o.unit||'',
+o.client_unit_price==null
+?'':n(o.client_unit_price),
+o.client_amount==null
+?'Не указана':n(o.client_amount)
+
+],o))
+
+];
+
+}
+
+function clientPrintTable(g){
+
+const data=clientTableData(g.rows);
+
+return `
+
+<h3 style="color:${g.color}">
+${esc(g.name)}
+</h3>
+
+<table>
+
+<thead>
+
+<tr>
+
+${data[0].map(h=>
+'<th>'+esc(h)+'</th>'
+).join('')}
+
+</tr>
+
+</thead>
+
+<tbody style="
+background:${g.background};
+color:${g.color};
+">
+
+${data.slice(1).map(row=>`
+
+<tr>
+
+${row.map((v,i)=>
+'<td>'+esc(
+i>=6&&typeof v==='number'
+?money(v):v??''
+)+'</td>'
+).join('')}
+
+</tr>
+
+`).join('')||
+'<tr><td colspan="8">Нет позиций</td></tr>'}
+
+</tbody>
+
+<tfoot>
+
+<tr style="
+background:${g.background};
+color:${g.color};
+font-weight:bold;
+">
+
+<td colspan="7">
+ИТОГО: ${esc(g.short)}
+</td>
+
+<td>${money(g.total)}</td>
+
+</tr>
+
+</tfoot>
+
+</table>
+
+`;
+
+}
+
+printReport=function(clientOnly){
+
+if(!clientOnly){
+return oldPrintReport.apply(this,arguments);
+}
+
+const r=clientReportInfo();
+
+if(!r)return;
+
+const w=window.open('','_blank');
+
+if(!w){
+notify('Разрешите открытие новых окон','error');
+return;
+}
+
+w.opener=null;
+
+w.document.write(`
+
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+
+<meta charset="UTF-8">
+
+<title>Отчёт для заказчика</title>
+
+<style>
+
+body{
+font-family:Arial,sans-serif;
+color:#18263b;
+margin:25px;
+font-size:12px;
+}
+
+h1{
+font-size:28px;
+margin-bottom:10px;
+}
+
+h2{
+font-size:21px;
+}
+
+h3{
+margin-top:30px;
+}
+
+table{
+width:100%;
+border-collapse:collapse;
+margin:15px 0 25px;
+}
+
+th,td{
+border:1px solid #c4cbd3;
+padding:8px;
+text-align:left;
+overflow-wrap:anywhere;
+}
+
+th{
+background:#e8edf3;
+}
+
+.summary{
+max-width:850px;
+}
+
+button{
+background:#17263d;
+color:white;
+border:0;
+border-radius:6px;
+padding:12px 25px;
+cursor:pointer;
+}
+
+@page{
+size:A4 landscape;
+margin:10mm;
+}
+
+@media print{
+
+button{
+display:none;
+}
+
+body{
+margin:0;
+}
+
+thead{
+display:table-header-group;
+}
+
+tr{
+break-inside:avoid;
+}
+
+h3{
+break-after:avoid;
+}
+
+*{
+-webkit-print-color-adjust:exact;
+print-color-adjust:exact;
+}
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>FG GROUP</h1>
+
+<h2>Отчёт для заказчика</h2>
+
+<p>
+Объект: <b>${esc(r.title)}</b>
+</p>
+
+<p>
+Период:
+${esc(r.selection.from||'Все даты')}
+—
+${esc(r.selection.to||'Все даты')}
+</p>
+
+<p>
+Дата формирования: ${today()}
+</p>
+
+<button onclick="window.print()">
+Распечатать / Сохранить PDF
+</button>
+
+<h3>Финансовые итоги</h3>
+
+${r.missing?`
+<p style="color:#a51d1d">
+Внимание: у ${r.missing} позиций
+не указана стоимость.
+Итоговые суммы неполные.
+</p>`:''}
+
+<table class="summary">
+
+<tbody>
+
+${clientTotals(r).map((t,i)=>`
+
+<tr style="
+background:${i===3?'#ffe2e2':
+i===2?'#e8f6ee':
+i===5?'#edf1f6':'white'};
+
+color:${i===3||
+(i===2&&r.clientBalance<0)
+?'#a51d1d':'#18263b'};
+">
+
+<td>${esc(t[0])}</td>
+
+<td><b>${money(t[1])}</b></td>
+
+</tr>
+
+`).join('')}
+
+</tbody>
+
+</table>
+
+${r.groups.map(g=>
+clientPrintTable(g)
+).join('')}
+
+<h3>Поступления от заказчика</h3>
+
+<table>
+
+<thead>
+
+<tr>
+<th>Дата</th>
+<th>Объект</th>
+<th>Получено AZN</th>
+</tr>
+
+</thead>
+
+<tbody>
+
+${r.incomes.map(o=>`
+
+<tr>
+
+<td>${esc(o.operation_date)}</td>
+
+<td>${esc(projectName(o.project_id))}</td>
+
+<td>${money(o.paid_amount)}</td>
+
+</tr>
+
+`).join('')}
+
+</tbody>
+
+<tfoot>
+
+<tr>
+
+<td colspan="2"><b>ИТОГО ПОЛУЧЕНО</b></td>
+
+<td><b>${money(r.received)}</b></td>
+
+</tr>
+
+</tfoot>
+
+</table>
+
+<p style="margin-top:40px">
+
+Подпись: ______________________
+
+</p>
+
+</body>
+
+</html>
+
+`);
+
+w.document.close();
+
+};
+
+exportReport=function(clientOnly){
+
+if(!clientOnly){
+return oldExportReport.apply(this,arguments);
+}
+
+if(typeof XLSX==='undefined'){
+notify('Excel не загрузился','error');
+return;
+}
+
+const r=clientReportInfo();
+
+if(!r)return;
+
+const wb=XLSX.utils.book_new();
+
+addExcelSheet(wb,'Финансовые итоги',[
+
+['FG GROUP',r.title],
+
+['Дата отчёта',today()],
+
+['Период от',r.selection.from||'Все даты'],
+
+['Период до',r.selection.to||'Все даты'],
+
+['Показатель','Сумма AZN'],
+
+...clientTotals(r),
+
+['Позиций без указанной цены',r.missing]
+
+]);
+
+for(const g of r.groups){
+
+const data=clientTableData(g.rows);
+
+data.push([
+
+'ИТОГО','','','','','','',g.total
+
+]);
+
+addExcelSheet(wb,g.short,data);
+
+}
+
+addExcelSheet(wb,'Поступления',[
+
+['Дата','Объект','Получено AZN'],
+
+...r.incomes.map(o=>reportRow([
+
+o.operation_date,
+projectName(o.project_id),
+n(o.paid_amount)
+
+],o)),
+
+['ИТОГО','',r.received]
+
+]);
+
+XLSX.writeFile(wb,
+
+'Отчёт_заказчику_'+
+
+r.title.replace(/[\\/:*?"<>|]/g,'_')+
+
+'_'+today()+'.xlsx'
+
+);
+
+};
+
+console.log('FG: новый отчёт заказчика загружен');
+
+})();
+
+</script>
 </body>
 </html>
