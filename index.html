@@ -5200,7 +5200,7 @@ summary:[['Показатель','USD'],['Остаток на начало',open
 };
 }
 
-function statementData(kind,from,to){
+function statementData(kind,from,to,unpaidOnly=false){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
 const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.operation_date))
@@ -5231,16 +5231,18 @@ const officeWords=/(офис|ofis|office)/iu;
 const rows=expenseRows.filter(o=>{
 const officeProject=projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис';
 const text=categoryName(o.category_id)+' '+(o.description??'');
-if(office)return officeProject;
+if(office)return officeProject&&(!unpaidOnly||round(n(o.amount)-n(o.paid_amount))>0);
 if(rent)return rentWords.test(text)&&(officeProject||officeWords.test(text));
 return salaryWords.test(text);
 });
 return {
-title:office?'Расходы офиса':rent?'Аренда офиса':'Зарплата',
-headings:['Дата','Объект','Категория','Описание','Получатель','Касса','Статус','Сумма, AZN','Оплачено, AZN'],
+title:office?(unpaidOnly?'Расходы офиса к оплате':'Расходы офиса'):rent?'Аренда офиса':'Зарплата',
+headings:['Дата','Объект','Категория','Описание','Получатель','Касса','Статус','Сумма, AZN','Оплачено, AZN',...(office?['Осталось оплатить, AZN']:[])],
+operationLinks:office?rows.map(o=>round(n(o.amount)-n(o.paid_amount))>0?o.id:null):[],
 rows:rows.map(o=>[o.operation_date,projectName(o.project_id),categoryName(o.category_id),
-o.description,o.partner_name,accountName(o.cash_account_id),executionStatus(o),n(o.amount),n(o.paid_amount)]),
-totals:['Итого','','','','','','',sum(rows,'amount'),sum(rows,'paid_amount')]
+o.description,o.partner_name,accountName(o.cash_account_id),executionStatus(o),n(o.amount),n(o.paid_amount),...(office?[Math.max(0,round(n(o.amount)-n(o.paid_amount)))]:[])]),
+totals:['Итого','','','','','','',sum(rows,'amount'),sum(rows,'paid_amount'),
+...(office?[round(rows.reduce((total,o)=>total+Math.max(0,round(n(o.amount)-n(o.paid_amount))),0))]:[])]
 };
 }
 case 'advances':{
@@ -5273,7 +5275,22 @@ totals:['Итого','','','','',sum(rows,'amount')]
 }
 }
 
-function showReportPreview(workbook,filename){
+function openOfficeExpenseFromReport(id){
+const operation=operations.find(o=>same(o.id,id));
+if(!operation){notify('Расход не найден','error');return;}
+showPage('operations');
+if(operation.purchase_batch_id){
+const invoice=el('supplier-payment-invoice');
+if(!invoice){notify('По этому счёту нет доступной оплаты','error');return;}
+invoice.value=operation.purchase_batch_id;
+selectSupplierPaymentInvoice();
+return;
+}
+editOperation(operation.id);
+el('opPaid').focus();
+}
+
+function showReportPreview(workbook,filename,officeFilter=null){
 el('report-preview')?.remove();
 const panel=document.createElement('section');
 panel.id='report-preview';
@@ -5282,19 +5299,29 @@ panel.tabIndex=-1;
 
 const title=filename.replace(/\.xlsx$/i,'').replaceAll('_',' ');
 panel.innerHTML=`<h3>${esc(title)}</h3>
-<div class="actions"><button type="button" class="gold" data-download-report>Скачать Excel</button></div>
+<div class="actions"><button type="button" class="gold" data-download-report>Скачать Excel</button>
+${officeFilter?`<button type="button" class="light" data-office-unpaid>${officeFilter.unpaidOnly?'Показать все расходы офиса':'Есть остаток к оплате'}</button>`:''}</div>
+${officeFilter?.empty?'<p class="muted">За выбранный период расходов с остатком к оплате нет.</p>':''}
 ${workbook.SheetNames.map((name,index)=>{
 const rows=XLSX.utils.sheet_to_json(workbook.Sheets[name],{header:1,defval:'',raw:false,blankrows:false});
 const [first,...rest]=rows;
+const links=index===0?officeFilter?.operationLinks:null;
 return `<details class="panel" ${index===0?'open':''}>
 <summary>${esc(name)}</summary>
 ${first?`<div class="table-wrap"><table>
-<thead><tr>${first.map(cell=>`<th scope="col">${esc(cell)}</th>`).join('')}</tr></thead>
-<tbody>${rest.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody>
+<thead><tr>${first.map(cell=>`<th scope="col">${esc(cell)}</th>`).join('')}
+${links?'<th scope="col">Действие</th>':''}</tr></thead>
+<tbody>${rest.map((row,rowIndex)=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}
+${links?`<td>${links[rowIndex]!=null?`<button type="button" class="project-link"
+data-office-expense-id="${esc(links[rowIndex])}" onclick="openOfficeExpenseFromReport(this.dataset.officeExpenseId)">Открыть расход</button>`:''}</td>`:''}
+</tr>`).join('')}</tbody>
 </table></div>`:'<p>Нет строк</p>'}
 </details>`;
 }).join('')}`;
 panel.querySelector('[data-download-report]').addEventListener('click',()=>XLSX.writeFile(workbook,filename));
+if(officeFilter)panel.querySelector('[data-office-unpaid]').addEventListener('click',()=>
+previewStatement('office',{from:officeFilter.from,to:officeFilter.to,unpaidOnly:!officeFilter.unpaidOnly}));
+
 el('content').appendChild(panel);
 panel.focus({preventScroll:true});
 panel.scrollIntoView({block:'start'});
@@ -5318,13 +5345,14 @@ XLSX.writeFile=writeFile;
 if(report)showReportPreview(report.workbook,report.filename);
 }
 
-function previewStatement(kind){
+function previewStatement(kind,options={}){
 if(loadErrors.length){
 notify('Данные загружены не полностью','error');
 return;
 }
-const from=val('statement-from');
-const to=val('statement-to');
+const from=options.from??val('statement-from');
+const to=options.to??val('statement-to');
+const unpaidOnly=Boolean(options.unpaidOnly);
 if(from&&to&&from>to){
 notify('Проверьте даты выписки','error');
 return;
@@ -5334,9 +5362,9 @@ notify('Не удалось загрузить экспорт Excel. Обнов�
 return;
 }
 
-const statement=statementData(kind,from,to);
+const statement=statementData(kind,from,to,unpaidOnly);
 if(!statement)return;
-if(!statement.rows.length&&!statement.summary){
+if(!statement.rows.length&&!statement.summary&&!(kind==='office'&&unpaidOnly)){
 notify('За выбранный период записей нет');
 return;
 }
@@ -5346,7 +5374,8 @@ if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги 
 if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счетам',statement.supplierPayments);
 if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
-showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx');
+showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx',
+kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length,operationLinks:statement.operationLinks}:null);
 }
 
 function renderReports(){
