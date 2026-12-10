@@ -268,7 +268,7 @@ return 'В ожидании оплаты';
 
 function summary(rows){
 const expenses=rows.filter(o=>
-o.operation_type==='expense');
+o.operation_type==='expense'&&!o.supplier_opening_debt);
 const incomes=rows.filter(o=>
 o.operation_type==='income');
 
@@ -278,6 +278,7 @@ const paid=sum(expenses,'paid_amount');
 const received=sum(incomes,'paid_amount');
 const netByProject=new Map();
 for(const row of rows){
+if(row.supplier_opening_debt)continue;
 const key=String(row.project_id??'');
 const delta=row.operation_type==='expense'?n(row.client_amount):
 row.operation_type==='income'?-n(row.paid_amount):0;
@@ -292,7 +293,7 @@ client,
 paid,
 received,
 profit:round(client-cost),
-supplierDebt:round(cost-paid),
+supplierDebt:round(cost-paid+rows.filter(o=>o.supplier_opening_debt).reduce((t,o)=>t+n(o.amount)-n(o.paid_amount),0)),
 clientDebt:round(positions.reduce((total,value)=>total+Math.max(0,value),0)),
 clientAdvance:round(positions.reduce((total,value)=>total+Math.max(0,-value),0)),
 balance:round(received-paid),
@@ -974,7 +975,7 @@ const key=name.toLocaleLowerCase('ru');
 const supplier=supplierRows.get(key)??{name,rows:[]};
 supplier.rows.push(o);
 supplierRows.set(key,supplier);
-if(o.purchase_batch_id){
+if(o.purchase_batch_id&&!o.supplier_opening_debt){
 const entries=bills.get(o.purchase_batch_id)??[];
 entries.push(o);
 bills.set(o.purchase_batch_id,entries);
@@ -1013,6 +1014,7 @@ ${supplierPaymentPanel()}
 </div>
 </section>
 
+${openingSupplierDebtPanel()}
 <section class="panel">
 <h3>Баланс поставщиков</h3>
 <div class="actions"><button class="light" onclick="showPage('reports')">Отчёт по поставщикам Excel</button></div>
@@ -1079,6 +1081,117 @@ ${cost>paid?`<div class="actions"><button class="gold" data-batch="${esc(key)}" 
 </section>`;
 }
 
+function openingSupplierDebtPanel(){
+const entries=operations.filter(o=>o.supplier_opening_debt);
+return `<section class="panel" id="supplier-opening-debts">
+<h3>Начальные долги поставщикам</h3>
+<p class="muted">Внесите остаток долга, который ещё не учтён в счётах и расходах сайта.</p>
+<form class="formgrid" onsubmit="event.preventDefault();saveOpeningSupplierDebt(this)">
+<div><label>Поставщик<input name="supplier" list="purchase-suppliers" required></label></div>
+<div><label>Дата начального долга<input name="date" type="date" value="${today()}" required></label></div>
+<div><label>Остаток долга, AZN<input name="amount" type="number" min="0.01" step="0.01" required></label></div>
+<div><label>Примечание<input name="note"></label></div>
+<div class="actions full"><button type="submit" class="gold">Сохранить начальный долг</button></div>
+</form>
+${entries.map(o=>{
+const paid=n(o.paid_amount);
+const history=cashEntries.filter(p=>p.purchase_is_payment&&p.purchase_batch_id===o.purchase_batch_id);
+return `<details class="panel" data-purchase-bill="${esc(o.purchase_batch_id)}">
+<summary><strong>${esc(o.partner_name)}</strong> · Начальный долг ${money(o.amount)}
+ · Оплачено ${money(paid)} · Осталось ${money(round(n(o.amount)-paid))}</summary>
+<p>${esc(o.operation_date)} · ${esc(o.description)}</p>
+${history.length?`<ul>${history.map(payment=>`<li>${esc(payment.operation_date)} ·
+${esc(accountName(payment.cash_account_id))} · ${money(payment.paid_amount)}
+${payment.supplier_payment_projects?`<ul>${Object.entries(payment.supplier_payment_projects)
+.map(([project,amount])=>`<li>${esc(projectName(project))} — ${money(amount)}</li>`).join('')}</ul>`:''}</li>`).join('')}</ul>`:''}
+${n(o.amount)>paid?`<button type="button" class="gold" data-batch="${esc(o.purchase_batch_id)}"
+onclick="openOpeningDebtFromCard(this)">Оплатить долг</button>`:''}
+<div data-opening-debt-payment></div></details>`;
+}).join('')}
+</section>`;
+}
+
+async function saveOpeningSupplierDebt(form){
+const field=name=>form.elements.namedItem(name).value.trim();
+const supplier=field('supplier');
+const date=field('date');
+const amount=round(n(field('amount')));
+if(!supplier||!date||!(amount>0)){notify('Проверьте поставщика, дату и сумму','error');return;}
+const button=form.querySelector('button[type="submit"]');
+form.dataset.batch??=crypto.randomUUID();
+button.disabled=true;
+try{
+const {error}=await db.from('financial_operations').insert({
+purchase_batch_id:form.dataset.batch,supplier_opening_debt:true,
+operation_type:'expense',operation_date:date,partner_name:supplier,
+description:field('note')||'Начальный долг поставщику',quantity:1,amount,paid_amount:0,
+payment_status:'Начислено',expense_kind:'material',work_status:'planned'
+});
+if(error)throw error;
+await refresh();
+notify('Начальный долг сохранён');
+}catch(e){
+notify(e.code==='23505'?'Начальный долг этого поставщика уже внесён':e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+function openingDebtAllocationRow(){
+return `<tr data-opening-allocation>
+<td><select aria-label="Объект" data-opening-project required>${projectOptions(null)}</select></td>
+<td><input aria-label="Сумма оплаты" data-opening-amount type="number" min="0.01" step="0.01" required></td>
+<td><button type="button" class="light" onclick="this.closest('tr').remove()">Убрать</button></td></tr>`;
+}
+
+function openingDebtPaymentForm(entry){
+return `<form data-opening-batch="${esc(entry.purchase_batch_id)}" onsubmit="event.preventDefault();saveOpeningDebtPayment(this)">
+<h4>${esc(entry.partner_name)} · Остаток долга ${money(round(n(entry.amount)-n(entry.paid_amount)))}</h4>
+<div class="formgrid">
+<div><label>Дата оплаты<input name="date" type="date" min="${esc(entry.operation_date)}" value="${today()}" required></label></div>
+<div><label>Касса<select name="account" required>${accountOptions()}</select></label></div>
+</div>
+<div class="table-wrap"><table><thead><tr><th>Объект</th><th>Сколько оплатили, AZN</th><th></th></tr></thead>
+<tbody>${openingDebtAllocationRow()}</tbody></table></div>
+<div class="actions">
+<button type="button" class="light" onclick="this.form.querySelector('tbody').insertAdjacentHTML('beforeend',openingDebtAllocationRow())">Добавить объект</button>
+<button type="submit" class="gold">Сохранить оплату</button>
+<button type="button" class="light" onclick="this.form.remove()">Отмена</button>
+</div></form>`;
+}
+
+function openOpeningDebtFromCard(button){
+const entry=operations.find(o=>o.supplier_opening_debt&&o.purchase_batch_id===button.dataset.batch);
+if(entry)button.closest('details').querySelector('[data-opening-debt-payment]').innerHTML=openingDebtPaymentForm(entry);
+}
+
+async function saveOpeningDebtPayment(form){
+const allocations=Object.create(null);
+for(const row of form.querySelectorAll('[data-opening-allocation]')){
+const project=row.querySelector('[data-opening-project]').value;
+const amount=round(n(row.querySelector('[data-opening-amount]').value));
+if(!project||!(amount>0)){notify('Укажите объект и сумму по каждой строке','error');return;}
+allocations[project]=round((allocations[project]||0)+amount);
+}
+if(!Object.keys(allocations).length){notify('Добавьте хотя бы один объект','error');return;}
+const button=form.querySelector('button[type="submit"]');
+form.dataset.requestId??=crypto.randomUUID();
+button.disabled=true;
+try{
+const {error}=await db.rpc('pay_supplier_opening_debt',{
+p_batch:form.dataset.openingBatch,p_date:form.elements.namedItem('date').value,
+p_account:form.elements.namedItem('account').value,p_projects:allocations,p_request:form.dataset.requestId
+});
+if(error)throw error;
+await refresh();
+notify('Оплата начального долга сохранена');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
 function supplierPaymentPanel(){
 const bills=new Map();
 for(const operation of operations){
@@ -1100,7 +1213,7 @@ ${unpaid.length?`<div class="formgrid">
 <select id="supplier-payment-invoice">
 <option value="">Выберите неоплаченный счёт</option>
 ${unpaid.map(({id,invoice,debt})=>`<option value="${esc(id)}">${esc(invoice.partner_name)} ·
-${esc(invoice.document_number?'№ '+invoice.document_number:invoice.operation_date)}
+${esc(invoice.supplier_opening_debt?'Начальный долг':invoice.document_number?'№ '+invoice.document_number:invoice.operation_date)}
 · Долг ${money(debt)}</option>`).join('')}
 </select></div>
 <div class="actions"><button type="button" class="gold" onclick="selectSupplierPaymentInvoice()">К оплате</button></div>
@@ -1116,7 +1229,8 @@ if(!id){notify('Выберите счёт поставщика','error');return;
 const rows=operations.filter(o=>o.purchase_batch_id===id&&n(o.amount)>n(o.paid_amount));
 if(!rows.length){notify('По этому счёту нет доступной оплаты','error');return;}
 const container=el('supplier-payment-form');
-container.innerHTML=purchasePaymentForm(id,rows);
+container.innerHTML=rows[0].supplier_opening_debt
+?openingDebtPaymentForm(rows[0]):purchasePaymentForm(id,rows);
 container.querySelector('input[name="date"]').focus();
 }
 
@@ -2873,7 +2987,7 @@ btn.disabled=false;
 
 function renderOperations(){
 
-const rows=[...operations,...bankFeeOperations(),...exchangeFeeOperations(),
+const rows=[...operations.filter(o=>!o.supplier_opening_debt),...bankFeeOperations(),...exchangeFeeOperations(),
 ...dollarExchangeOperations().filter(o=>o.cash_role==='exchange_fee')];
 
 el('content').innerHTML=`
@@ -3178,7 +3292,7 @@ return movement?'Касса USD · '+dollarMoney(movement.usd):'Касса USD';
 function renderDollarWallet(){
 const bills=new Map();
 for(const o of operations){
-if(!o.purchase_batch_id)continue;
+if(!o.purchase_batch_id||o.supplier_opening_debt)continue;
 const items=bills.get(o.purchase_batch_id)??[];
 items.push(o);
 bills.set(o.purchase_batch_id,items);
@@ -5107,6 +5221,7 @@ block:'center'
 function reportRows(project,from,to){
 
 return operations.filter(o=>{
+if(o.supplier_opening_debt)return false;
 
 if(project&&!same(o.project_id,project))
 return false;
@@ -5451,6 +5566,13 @@ purchasePaymentSchedule(o.purchase_payment_plan,sum(allRows.filter(line=>line.pu
 .filter(entry=>(!from||entry.date>=from)&&(!to||entry.date<=to))
 .map(entry=>reportRow([o.partner_name,o.document_number||'',entry.date,entry.amount,entry.remaining],o)))
 ],
+supplierProjectPayments:[
+['Поставщик','Дата оплаты','Объект','Касса','Оплачено за объект, AZN'],
+...cashEntries.filter(o=>o.supplier_payment_projects&&allowed.has(normalize(o.partner_name))&&
+(!selected||normalize(o.partner_name)===normalize(selected))&&(!from||o.operation_date>=from)&&(!to||o.operation_date<=to))
+.flatMap(o=>Object.entries(o.supplier_payment_projects).map(([project,amount])=>
+reportRow([o.partner_name,o.operation_date,projectName(project),accountName(o.cash_account_id),n(amount)],o)))
+],
 supplierPayments:[
 ['Поставщик','Дата оплаты','Счёт','Касса','Оплачено, AZN'],
 ...cashEntries.filter(o=>o.purchase_is_payment&&allowed.has(normalize(o.partner_name))&&
@@ -5731,6 +5853,7 @@ addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,sta
 if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги периода',statement.summary);
 if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счетам',statement.supplierPayments);
 if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
+if(statement.supplierProjectPayments)addExcelSheet(workbook,'Оплаты по объектам',statement.supplierProjectPayments);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
 showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx',
 kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length}:null);
