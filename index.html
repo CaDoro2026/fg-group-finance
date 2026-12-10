@@ -5214,6 +5214,7 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 <button class="gold" onclick="previewStatement('advances')">Выдачи под отчёт</button>
 <button class="gold" onclick="previewStatement('transfers')">Переводы между кассами</button>
 <button class="gold" onclick="previewStatement('suppliers')">По поставщикам</button>
+<button class="gold" onclick="previewStatement('projects')">По объектам</button>
 </div>
 </section>`);
 }
@@ -5345,6 +5346,26 @@ summary:[['Показатель','USD'],['Остаток на начало',open
 };
 }
 
+function projectStatement(from,to){
+const rowsByProject=new Map(projects.map(project=>[String(project.id),[]]));
+for(const operation of reportRows(null,from,to)){
+const rows=rowsByProject.get(String(operation.project_id));
+if(rows)rows.push(operation);
+}
+const values=rows=>{
+const totals=summary(rows);
+return [totals.received,totals.cost,totals.paid,totals.supplierDebt,
+totals.client,totals.clientDebt,totals.missing?'Не определена':totals.profit];
+};
+return {
+title:'Отчёт по объектам',
+headings:['Объект','Поступило, AZN','Расходы, AZN','Оплачено, AZN','Долг поставщикам, AZN',
+'Стоимость клиенту, AZN','Долг заказчиков, AZN','Прибыль, AZN'],
+rows:projects.map(project=>reportRow([project.name,...values(rowsByProject.get(String(project.id)))],project,'project')),
+totals:['Итого по объектам',...values([...rowsByProject.values()].flat())]
+};
+}
+
 function statementData(kind,from,to,unpaidOnly=false){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
@@ -5353,6 +5374,7 @@ const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.
 
 switch(kind){
 case 'suppliers':return supplierStatement(from,to,val('statement-supplier'));
+case 'projects':return projectStatement(from,to);
 case 'cashflow':return cashFlowStatement(from,to);
 case 'dollars':return dollarCashStatement(from,to);
 case 'deposits':{
@@ -5445,6 +5467,12 @@ return values;
 
 function openReportSource(button){
 const {sourceKind:kind,sourceId:id}=button.dataset;
+if(kind==='project'){
+const project=projects.find(o=>same(o.id,id));
+if(project)openProject(project.id);
+else notify('Объект не найден','error');
+return;
+}
 if(kind==='purchaseDue'){
 showPage('operations');
 const invoice=el('supplier-payment-invoice');
