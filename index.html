@@ -639,7 +639,7 @@ return `<tr>
 <td><input aria-label="Цена" data-field="price" type="number" min="0.01" step="0.01"></td>
 <td><select aria-label="Склад объекта" data-field="project">
 <option value="">Выберите склад объекта</option>
-${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
+${activeWarehouseProjects().map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
 </select></td>
 <td data-line-total>0,00 AZN</td>
 <td><input aria-label="Цена клиенту за единицу" data-field="clientPrice" type="number" min="0" step="0.0001"></td>
@@ -714,12 +714,34 @@ el('stock-entry').scrollIntoView({block:'start'});
 el('stock-amount').focus();
 }
 
+function activeWarehouseProjects(){
+return projects.filter(project=>!project.warehouse_archived);
+}
+
+async function setWarehouseArchived(id,archived,button){
+const project=projects.find(p=>same(p.id,id));
+if(!project)return;
+if(archived&&!confirm('Убрать склад «'+project.name+'» из списка?'))return;
+button.disabled=true;
+try{
+const {error}=await db.rpc('set_project_warehouse_archived',{p_project:id,p_archived:archived});
+if(error)throw error;
+await refresh();
+notify(archived?'Склад убран из списка':'Склад восстановлен');
+}catch(e){
+notify(e.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
 function warehouseBalanceGroups(stock){
 const locations=new Map([['own',{name:'Наш склад',items:[]}]]);
-for(const project of projects)locations.set(String(project.id),{name:project.name,items:[]});
+for(const project of activeWarehouseProjects())locations.set(String(project.id),{name:project.name,items:[]});
 for(const item of stock){
 if(!item.thousandths)continue;
 const key=String(item.project??'own');
+if(projects.some(project=>same(project.id,key)&&project.warehouse_archived))continue;
 const group=locations.get(key)??{name:inventoryLocation(item.project),items:[]};
 group.items.push(item);
 locations.set(key,group);
@@ -729,12 +751,15 @@ return locations;
 
 function warehouseBalanceTable(key,group){
 const {name,items}=group;
+const project=activeWarehouseProjects().find(p=>same(p.id,key));
 const priced=items.filter(item=>item.priced);
 const value=round(priced.reduce((total,item)=>total+item.value,0));
 return `<details class="panel" data-stock-location="${esc(key)}" ${items.length?'open':''}>
 <summary><strong>${esc(name)}</strong> · Позиций: ${items.length}
  · ${priced.length===items.length?'Стоимость остатков: '+money(value)
 :priced.length?'Стоимость по указанным ценам: '+money(value):'Стоимость не определена'}</summary>
+${project?`<div class="actions"><button type="button" class="light"
+data-project-id="${esc(project.id)}" onclick="setWarehouseArchived(this.dataset.projectId,true,this)">Убрать склад</button></div>`:''}
 <div class="table-wrap"><table>
 <thead><tr><th>Товар</th><th>Ед.</th><th>Остаток</th><th>Средняя цена за ед., AZN</th><th>Стоимость остатка, AZN</th></tr></thead>
 <tbody>${items.slice().sort((a,b)=>a.product.localeCompare(b.product,'ru')).map(o=>`<tr data-stock-product="${esc(o.product)}">
@@ -750,19 +775,23 @@ return `<details class="panel" data-stock-location="${esc(key)}" ${items.length?
 function renderInventory(){
 const stock=stockBalances(inventoryMovements);
 const arrivals=purchaseStockArrivals();
+const archived=projects.filter(p=>p.warehouse_archived);
 el('content').innerHTML=`
 <section class="panel">
 <h3>Остатки на складах</h3>
 <div class="actions"><button class="gold" type="button" onclick="openOwnWarehouseEntry()">Добавить товар на наш склад</button></div>
 <div class="formgrid">
 <div><label for="stock-filter-project">Склад</label><select id="stock-filter-project" onchange="filterInventory()">
-<option value="">Все склады</option><option value="own">Наш склад</option>${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
+<option value="">Все склады</option><option value="own">Наш склад</option>${activeWarehouseProjects().map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
 <div><label for="stock-filter-product">Товар</label><input id="stock-filter-product" type="search" oninput="filterInventory()"></div>
 </div>
 <div id="stock-balances">
 ${[...warehouseBalanceGroups(stock)].map(([key,group])=>warehouseBalanceTable(key,group)).join('')}
 </div>
 <p id="stock-empty" class="muted" hidden>Нет товаров по этому фильтру.</p>
+${archived.length?`<details class="panel"><summary>Скрытые склады (${archived.length})</summary>
+<ul>${archived.map(p=>`<li>${esc(p.name)} <button type="button" class="light" data-project-id="${esc(p.id)}"
+onclick="setWarehouseArchived(this.dataset.projectId,false,this)">Восстановить</button></li>`).join('')}</ul></details>`:''}
 </section>
 <section class="panel">
 <h3>Движение товара</h3>
@@ -786,7 +815,7 @@ ${esc(o.product)} · ${esc(inventoryLocation(o.project))} · ${stockQuantity(o.t
 <div id="stock-opening-field" class="full formgrid hidden">
 <div><label for="stock-project">Склад</label><select id="stock-project" onchange="inventoryKindChanged()">
 <option value="own">Наш склад</option>
-${projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
+${activeWarehouseProjects().map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
 </select></div>
 <div><label for="stock-product">Товар</label><input id="stock-product"></div>
 <div><label for="stock-unit">Единица измерения</label><input id="stock-unit" value="шт."></div>
