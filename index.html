@@ -2619,10 +2619,7 @@ btn.disabled=false;
 function renderOperations(){
 
 const rows=[...operations,...bankFeeOperations(),...exchangeFeeOperations(),
-...dollarExchangeOperations().filter(o=>o.cash_role==='exchange_fee')].sort((a,b)=>
-String(b.operation_date).localeCompare(
-String(a.operation_date)
-));
+...dollarExchangeOperations().filter(o=>o.cash_role==='exchange_fee')];
 
 el('content').innerHTML=`
 ${supplierPaymentPanel()}
@@ -2631,6 +2628,11 @@ ${supplierPaymentPanel()}
 <div class="panel">
 <h3>Все финансовые операции</h3>
 <form class="formgrid" id="operation-list-filters" oninput="filterOperationList()" onsubmit="event.preventDefault()">
+<div><label for="operation-list-sort">Порядок операций</label>
+<select id="operation-list-sort" onchange="sortOperationList()">
+<option value="recent">Последние добавленные</option>
+<option value="date">По дате операции</option>
+</select></div>
 
 <details class="full"><summary>Дополнительные фильтры</summary><div class="formgrid">
 <div><label for="operation-filter-from">Дата с</label>
@@ -2649,7 +2651,7 @@ ${supplierPaymentPanel()}
 <input id="operation-filter-status" type="search"></div>
 </div></details>
 <div class="actions full">
-<button type="button" class="light" onclick="el('operation-list-filters').reset();filterOperationList()">Сбросить фильтры</button>
+<button type="button" class="light" onclick="el('operation-list-filters').reset();sortOperationList();filterOperationList()">Сбросить фильтры</button>
 <a class="project-link" href="#operation-entry">Добавить доход или расход</a>
 </div>
 </form>
@@ -2695,6 +2697,8 @@ ${categories.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</op
 ${rows.map(o=>`
 
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
+data-entry-id="${esc(o.origin_advance_id??o.origin_exchange_id??o.id)}"
+data-entry-created="${esc(o.created_at??'')}" data-entry-date="${esc(o.operation_date??'')}"
 data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
 data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
 data-category="${['bank_fee','exchange_fee'].includes(o.cash_role)?o.cash_role:o.category_id==null?'none':'id:'+esc(o.category_id)}"
@@ -2771,8 +2775,27 @@ ${operationForm(false)}
 </div>`;
 
 operationType();
+sortOperationList();
 filterOperationList();
 }
+function sortOperationList(){
+const list=el('operation-list-rows');
+const empty=el('operation-list-empty');
+const byDate=val('operation-list-sort')==='date';
+const rows=Array.from(list.querySelectorAll('[data-operation-type]'));
+const hasCreated=rows.some(row=>row.dataset.entryCreated);
+rows.sort((a,b)=>{
+const x=a.dataset,y=b.dataset;
+const byOperationDate=y.entryDate.localeCompare(x.entryDate);
+const byCreation=(y.entryCreated||y.entryDate).localeCompare(x.entryCreated||x.entryDate);
+const byId=y.entryId.localeCompare(x.entryId,'en',{numeric:true});
+if(byDate)return byOperationDate||byCreation||byId;
+if(!hasCreated)return byId||byOperationDate;
+return byCreation||byId||byOperationDate;
+});
+for(const row of rows)list.insertBefore(row,empty);
+}
+
 function filterOperationList(){
 const type=val('operation-list-type');
 const project=val('operation-filter-project');
@@ -2821,7 +2844,7 @@ description:'Комиссия банка за выдачу под отчёт · 
 
 function exchangeFeeOperations(){
 return operations.filter(o=>o.operation_type==='income'&&n(o.exchange_fee_amount)>0).map(o=>({
-id:'exchange-fee-'+o.id,origin_exchange_id:o.id,operation_date:o.operation_date,
+id:'exchange-fee-'+o.id,origin_exchange_id:o.id,operation_date:o.operation_date,created_at:o.created_at,
 operation_type:'expense',cash_role:'exchange_fee',cash_account_id:o.cash_account_id,
 amount:n(o.exchange_fee_amount),paid_amount:n(o.exchange_fee_amount),client_amount:0,work_status:'completed',
 description:'Комиссия за обмен USD · '+o.description
