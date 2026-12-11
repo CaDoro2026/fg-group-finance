@@ -532,7 +532,7 @@ onclick="openProjectMetric('${key}')">
 return !dashboard&&index===1
 ?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
 +metric('Остаток без запланированных расходов',s.balanceWithoutPlanned,s.balanceWithoutPlanned<0?'red':'green')
-+metric('Остаток аванса по ценам клиента',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
++metric('Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
 :card;
 }).join('')}
 </div>`;
@@ -659,7 +659,7 @@ return `<div class="table-wrap">
 <th>Долг клиента</th>
 <th>Остаток</th>
 <th>Остаток без запланированных расходов</th>
-<th>Остаток аванса по ценам клиента</th>
+<th>Остаток аванса</th>
 </tr>
 </thead>
 <tbody>
