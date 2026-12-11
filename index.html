@@ -7116,11 +7116,21 @@ if(!r)return;
 const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
 const operationNames=operation=>[categoryName(operation.category_id),operation.description];
 const isSupervision=operation=>operationNames(operation).some(text=>supervisionName.test(text||''));
-const positions=r.groups.flatMap(group=>group.rows)
-.filter(operation=>n(operation.client_amount)>0);
+const positionsByProject=new Map();
+for(const operation of r.groups.flatMap(group=>group.rows)){
+if(n(operation.client_amount)<=0)continue;
+const project=String(operation.project_id);
+if(!positionsByProject.has(project))positionsByProject.set(project,[]);
+positionsByProject.get(project).push(operation);
+}
+const supervisionPositions=new Set();
+for(const positions of positionsByProject.values()){
 const namedPositions=positions.filter(isSupervision);
-const defaultPosition=namedPositions.length===1?namedPositions[0]:null;
-const defaultPositions=new Set(defaultPosition?[defaultPosition]:[]);
+const candidates=namedPositions.length?namedPositions:positions.filter(operation=>
+operationNames(operation).some(text=>/^fg$/i.test(String(text??'').trim()))
+);
+if(candidates.length===1)supervisionPositions.add(candidates[0]);
+}
 
 function printData(fgRows){
 const clientGroups=r.groups.map(group=>{
@@ -7156,7 +7166,7 @@ color:${index===3||(index===2&&amount<0)?'#a51d1d':'#18263b'}">
 <td>${esc(label)}</td><td><b>${money(amount)}</b></td>
 </tr>`).join('');
 }
-const initial=printData(defaultPositions);
+const initial=printData(supervisionPositions);
 
 const w=window.open('','_blank');
 
@@ -7235,13 +7245,9 @@ size:A4 landscape;
 margin:10mm;
 }
 
-.print-options{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0}
-.print-options label{display:grid;gap:5px}
-.print-options input{padding:8px;border:1px solid #c4cbd3;border-radius:4px}
-
 @media print{
 
-.print-options,button{
+button{
 display:none;
 }
 
@@ -7293,18 +7299,7 @@ ${esc(r.selection.to||'Все даты')}
 Дата формирования: ${today()}
 </p>
 
-<form class="print-options" id="client-print-options">
-<label for="fg-print-position">Авторский надзор — выберите запись по сумме и описанию
-<select id="fg-print-position" name="fg-position">
-<option value="">Не выбрано</option>
-${positions.map((operation,index)=>`
-<option value="${index}" ${defaultPositions.has(operation)?'selected':''}>
-${money(operation.client_amount)} · ${esc(operation.operation_date)} · ${esc(operation.description||categoryName(operation.category_id))} · ${esc(projectName(operation.project_id))}
-</option>`).join('')}
-</select>
-</label>
-<button type="submit">Распечатать / Сохранить PDF</button>
-</form>
+<button type="button" onclick="window.print()">Распечатать / Сохранить PDF</button>
 
 <h3>Финансовые итоги</h3>
 
@@ -7382,20 +7377,6 @@ ${r.incomes.map(o=>`
 
 w.document.close();
 
-const options=w.document.getElementById('client-print-options');
-function updateSupervision(){
-const value=options.elements.namedItem('fg-position').value;
-const selected=value===''?null:positions[Number(value)];
-const data=printData(new Set(selected?[selected]:[]));
-w.document.getElementById('client-print-totals').innerHTML=printSummary(data);
-w.document.getElementById('client-print-groups').innerHTML=data.clientGroups.map(clientPrintTable).join('');
-}
-options.addEventListener('change',updateSupervision);
-options.addEventListener('submit',event=>{
-event.preventDefault();
-updateSupervision();
-w.print();
-});
 
 };
 
