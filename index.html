@@ -304,7 +304,6 @@ supplierDebt:round(cost-paid+rows.filter(o=>o.supplier_opening_debt).reduce((t,o
 clientDebt:round(positions.reduce((total,value)=>total+Math.max(0,value),0)),
 clientAdvance:round(positions.reduce((total,value)=>total+Math.max(0,-value),0)),
 balance:round(received-paid),
-balanceWithoutPlanned:round(received-(cost-planned)),
 clientAdvanceBalance:round(received-sum(expenses.filter(o=>o.work_status!=='planned'),'client_amount')),
 planned,
 completed:sum(expenses.filter(o=>
@@ -532,7 +531,6 @@ onclick="openProjectMetric('${key}')">
 :metric(key==='clientDebt'?'Долг заказчика':label,s[key],cls);
 return !dashboard&&index===1
 ?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
-+metric('Остаток без запланированных расходов',s.balanceWithoutPlanned,s.balanceWithoutPlanned<0?'red':'green')
 +metric('Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
 :card;
 }).join('')}
@@ -659,7 +657,6 @@ return `<div class="table-wrap">
 <th>Прибыль</th>
 <th>Долг клиента</th>
 <th>Остаток</th>
-<th>Остаток без запланированных расходов</th>
 <th>Остаток аванса</th>
 </tr>
 </thead>
@@ -682,7 +679,6 @@ ${esc(p.name)}
 <td>${s.missing?'Не определена':money(s.profit)}</td>
 <td>${money(s.clientDebt)}</td>
 <td>${money(s.balance)}</td>
-<td class="${s.balanceWithoutPlanned<0?'red':'green'}">${money(s.balanceWithoutPlanned)}</td>
 <td class="${s.clientAdvanceBalance<0?'red':'green'}">${money(s.clientAdvanceBalance)}</td>
 </tr>`;
 }).join('')}
@@ -6089,7 +6085,7 @@ return {activeRows,suppliers,masters,grid:[
 ],
 [
 ['Запланировано',sum(rows.filter(o=>o.operation_type==='expense'&&o.work_status==='planned'),'amount')],
-['Осталось получить от заказчика',s.clientDebt],
+['Осталось получить от заказчика',summary(rows).clientDebt],
 ['Общая сумма затрат',spent],
 ['Прибыль',s.missing?'Не определена':s.profit]
 ],
