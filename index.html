@@ -2928,6 +2928,21 @@ function fgClosePayment(){
 el('fgPaymentModal')?.remove();
 }
 
+function fgOpenAdvanceExpense(id){
+const operation=operations.find(o=>same(o.id,id));
+if(operation?.operation_type!=='expense'||operation.purchase_batch_id||n(operation.amount)<=0)return;
+
+fgClosePayment();
+if(!el('opAdvance'))showPage('operations');
+editOperation(operation.id);
+const source=el('opAdvance');
+el('opAdvancePaymentHint')?.remove();
+source.parentElement.insertAdjacentHTML('beforeend',
+'<p id="opAdvancePaymentHint" class="muted">Выберите выдачу сотруднику и укажите сумму в поле «Фактически оплачено». Затем нажмите «Сохранить изменения».</p>');
+source.focus({preventScroll:true});
+source.scrollIntoView({behavior:'smooth',block:'center'});
+}
+
 function fgOpenPayment(id){
 const o=operations.find(x=>same(x.id,id));
 
@@ -3032,6 +3047,11 @@ ${cashAccountField('fgPaymentAccount','fgPaymentMethod')}
 onclick="fgReceivePayment(${Number(o.id)},this)">
 Сохранить оплату
 </button>
+
+${o.operation_type==='expense'&&!o.purchase_batch_id&&n(o.amount)>0?`
+<button type="button" class="light" onclick="fgOpenAdvanceExpense(${Number(o.id)})">
+Списать из подотчёта
+</button>`:''}
 
 <button class="light"
 onclick="fgClosePayment()">
