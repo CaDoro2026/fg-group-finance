@@ -256,6 +256,12 @@ return round(Math.max(
 ));
 }
 
+function canReceiveClientPayment(o){
+return o?.operation_type==='expense'&&Boolean(o.project_id)&&
+projectName(o.project_id).trim().toLocaleLowerCase('ru')!=='офис'&&
+clientOutstanding(o)>0;
+}
+
 function clientStatus(o){
 if(o.client_amount==null)
 return 'Цена не указана';
@@ -1060,7 +1066,7 @@ onclick="previewPurchaseCustomerInvoice(this.dataset.batch,this.dataset.project)
 <label>Цена клиенту за ед.<input name="price" type="number" min="0" step="0.0001" value="${esc(o.client_unit_price??'')}"></label>
 <button type="submit" class="light">Сохранить цену</button>
 </form>
-${clientOutstanding(o)>0?`<button class="gold" type="button" onclick="fgOpenPayment(${Number(o.id)})">Получить оплату от клиента</button>`:''}
+${canReceiveClientPayment(o)?`<button class="gold" type="button" onclick="fgOpenPayment(${Number(o.id)})">Получить оплату от клиента</button>`:''}
 </td>
 <td>${availableIds.has(String(o.id))?`<button type="button" class="light" data-line-id="${esc(o.id)}"
 onclick="openPurchaseReceipt(this.dataset.lineId)">Принять товар</button>`:'Принято'}</td></tr>`).join('')}</tbody></table></div>
@@ -1697,7 +1703,8 @@ onclick="editOperation(${Number(o.id)})">
 Изменить
 </button>
 <button class="danger"
-onclick="deleteOperation(${Number(o.id)})">
+type="button" data-operation-id="${esc(o.id)}"
+onclick="deleteOperation(this)">
 Удалить
 </button>
 </td>
@@ -2325,34 +2332,44 @@ block:'center'
 });
 }
 
-async function deleteOperation(id){
+async function deleteOperation(button){
+const id=button.dataset.operationId;
 const o=operations.find(x=>same(x.id,id));
 if(o?.purchase_batch_id){showPage('purchases');return;}
-if(!o)return;
+if(!o){alert('Операция не найдена. Обновите страницу.');return;}
 
 if(operations.some(p=>same(p.client_charge_id,id))){
-notify('Сначала необходимо удалить связанные оплаты','error');
+alert('У этой позиции есть связанные оплаты клиента. Удаление позиции недоступно, пока они привязаны.');
 return;
 }
 
-if(!confirm(
-'Удалить операцию: '+o.description+'?'
-))return;
+if(!confirm('Удалить операцию: '+o.description+'?'))return;
+button.disabled=true;
 
 try{
-const {error}=await db
+const {data,error}=await db
 .from('financial_operations')
 .delete()
-.eq('id',id);
+.eq('id',id)
+.select('id');
 
 if(error)throw error;
+if(!data?.some(row=>same(row.id,id))){
+throw new Error('База не удалила запись. Проверьте права на удаление или обновите страницу, если запись уже удалена.');
+}
 
-editingOperation=null;
+if(same(editingOperation,id))editingOperation=null;
+try{
 await refresh();
 notify('Операция удалена');
+}catch{
+alert('Операция удалена. Обновите страницу, чтобы обновить список.');
+}
 
 }catch(e){
-notify(e.message,'error');
+alert('Не удалось удалить операцию. '+e.message);
+}finally{
+button.disabled=false;
 }
 }
 const expenseColumns=[
@@ -2790,14 +2807,15 @@ onclick="editOperation(${Number(o.id)})">
 Изменить
 </button>
 
-${clientOutstanding(o)>0?`
+${canReceiveClientPayment(o)?`
 <button class="gold"
 onclick="fgOpenPayment(${Number(o.id)})">
-Получить оплату
+Получить оплату от клиента
 </button>`:''}
 
 <button class="danger"
-onclick="deleteOperation(${Number(o.id)})">
+type="button" data-operation-id="${esc(o.id)}"
+onclick="deleteOperation(this)">
 Удалить
 </button>
 
@@ -2947,7 +2965,7 @@ function fgOpenPayment(id){
 const o=operations.find(x=>same(x.id,id));
 
 
-if(!o||clientOutstanding(o)<=0)return;
+if(!canReceiveClientPayment(o))return;
 
 fgClosePayment();
 
@@ -2977,7 +2995,7 @@ max-height:90vh;
 overflow:auto;
 ">
 
-<h2>Получить оплату</h2>
+<h2>Получить оплату от клиента</h2>
 
 <p><b>${esc(projectName(o.project_id))}</b></p>
 <p>${esc(o.description)}</p>
@@ -3098,6 +3116,9 @@ const o=operations.find(x=>same(x.id,id));
 
 if(!o||o.operation_type!=='expense'){
 throw new Error('Расход не найден');
+}
+if(!canReceiveClientPayment(o)){
+throw new Error('По этой позиции нет доступной оплаты от клиента');
 }
 
 const outstanding=clientOutstanding(o);
@@ -3281,15 +3302,15 @@ onclick="editOperation(${Number(o.id)})">
 Изменить
 </button>
 
-${o.operation_type==='expense'&&
-clientOutstanding(o)>0?`
+${canReceiveClientPayment(o)?`
 <button class="gold"
 onclick="fgOpenPayment(${Number(o.id)})">
-Получить оплату
+Получить оплату от клиента
 </button>`:''}
 
 <button class="danger"
-onclick="deleteOperation(${Number(o.id)})">
+type="button" data-operation-id="${esc(o.id)}"
+onclick="deleteOperation(this)">
 Удалить
 </button>
 
