@@ -305,6 +305,7 @@ clientDebt:round(positions.reduce((total,value)=>total+Math.max(0,value),0)),
 clientAdvance:round(positions.reduce((total,value)=>total+Math.max(0,-value),0)),
 balance:round(received-paid),
 balanceWithoutPlanned:round(received-(cost-planned)),
+clientAdvanceBalance:round(received-sum(expenses.filter(o=>o.work_status!=='planned'),'client_amount')),
 planned,
 completed:sum(expenses.filter(o=>
 o.work_status==='completed'),'amount'),
@@ -532,6 +533,7 @@ onclick="openProjectMetric('${key}')">
 return !dashboard&&index===1
 ?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
 +metric('Остаток без запланированных расходов',s.balanceWithoutPlanned,s.balanceWithoutPlanned<0?'red':'green')
++metric('Остаток аванса по ценам клиента',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
 :card;
 }).join('')}
 </div>`;
@@ -659,6 +661,7 @@ return `<div class="table-wrap">
 <th>Незачтённый аванс</th>
 <th>Остаток</th>
 <th>Остаток без запланированных расходов</th>
+<th>Остаток аванса по ценам клиента</th>
 </tr>
 </thead>
 <tbody>
@@ -682,6 +685,7 @@ ${esc(p.name)}
 <td>${money(s.clientAdvance)}</td>
 <td>${money(s.balance)}</td>
 <td class="${s.balanceWithoutPlanned<0?'red':'green'}">${money(s.balanceWithoutPlanned)}</td>
+<td class="${s.clientAdvanceBalance<0?'red':'green'}">${money(s.clientAdvanceBalance)}</td>
 </tr>`;
 }).join('')}
 </tbody>
