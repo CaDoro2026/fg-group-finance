@@ -5737,7 +5737,7 @@ el('cash-flow-export').focus({preventScroll:true});
 el('cash-flow-reports').scrollIntoView({block:'start'});
 }
 
-function cashFlowStatement(from,to){
+function cashFlowStatement(from,to,incomeOnly=false){
 const {opening,rows}=companyCash();
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const movements=[];
@@ -5747,16 +5747,17 @@ const date=operation.operation_date||'';
 const income=operation.operation_type==='income';
 const amount=n(operation.paid_amount);
 if(from&&date&&date<from)before+=income?amount:-amount;
-if(!inPeriod(date))continue;
+if(!inPeriod(date)||(incomeOnly&&!income))continue;
 const account=operation.cash_account_id==null?'Касса не указана':accountName(operation.cash_account_id);
-movements.push(reportRow([
+const row=reportRow([
 date,cashMovementLabel(operation),projectName(operation.project_id),
 operation.partner_name,operation.description,
 income?'':account,income?account:'',
 income?amount:0,income?0:amount,0
-],operation));
+],operation);
+movements.push(incomeOnly?reportRow([row[0],row[1],row[2],row[3],row[4],row[6],row[7]],operation):row);
 }
-for(const transfer of transfers){
+for(const transfer of incomeOnly?[]:transfers){
 if(!inPeriod(transfer.transfer_date||''))continue;
 movements.push(reportRow([
 transfer.transfer_date,'Перевод между кассами','','',transfer.comment,
@@ -5764,7 +5765,21 @@ accountName(transfer.from_account_id),accountName(transfer.to_account_id),0,0,n(
 ],transfer,'transfer'));
 }
 movements.sort((a,b)=>String(a[0]??'').localeCompare(String(b[0]??'')));
-const [received,spent,moved]=[7,8,9].map(i=>round(movements.reduce((total,row)=>total+row[i],0)));
+const [received,spent,moved]=(incomeOnly?[6]:[7,8,9]).map(i=>round(movements.reduce((total,row)=>total+row[i],0)));
+if(incomeOnly){
+return {
+title:'Поступления',
+headings:['Дата','Операция','Объект','От кого','Описание','В кассу','Приход, AZN'],
+rows:movements,
+totals:['Итого','','','','','',received],
+summary:[
+['Показатель','Сумма, AZN'],
+['Всего поступило',received],
+['Период с',from||'Без ограничения'],
+['Период по',to||'Без ограничения']
+]
+};
+}
 return {
 title:'Движение денег',
 headings:['Дата','Операция','Объект','От кого / кому','Описание','Из кассы','В кассу',
@@ -5885,7 +5900,7 @@ totals:['Итого по объектам',...values([...rowsByProject.values()]
 };
 }
 
-function statementData(kind,from,to,unpaidOnly=false){
+function statementData(kind,from,to,unpaidOnly=false,incomeOnly=false){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
 const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.operation_date))
@@ -5894,7 +5909,7 @@ const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.
 switch(kind){
 case 'suppliers':return supplierStatement(from,to,val('statement-supplier'));
 case 'projects':return projectStatement(from,to);
-case 'cashflow':return cashFlowStatement(from,to);
+case 'cashflow':return cashFlowStatement(from,to,incomeOnly);
 case 'dollars':return dollarCashStatement(from,to);
 case 'deposits':{
 const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
@@ -6028,7 +6043,7 @@ editOperation(operation.id);
 el('opPaid').focus();
 }
 
-function showReportPreview(workbook,filename,officeFilter=null){
+function showReportPreview(workbook,filename,officeFilter=null,cashFilter=null){
 el('report-preview')?.remove();
 const panel=document.createElement('section');
 panel.id='report-preview';
@@ -6038,7 +6053,7 @@ panel.tabIndex=-1;
 const title=filename.replace(/\.xlsx$/i,'').replaceAll('_',' ');
 panel.innerHTML=`<h3>${esc(title)}</h3>
 <div class="actions"><button type="button" class="gold" data-download-report>Скачать Excel</button>
-${officeFilter?`<button type="button" class="light" data-office-unpaid>${officeFilter.unpaidOnly?'Показать все расходы офиса':'Есть остаток к оплате'}</button>`:''}</div>
+${officeFilter?`<button type="button" class="light" data-office-unpaid>${officeFilter.unpaidOnly?'Показать все расходы офиса':'Есть остаток к оплате'}</button>`:''}${cashFilter?`<button type="button" class="light" data-cash-income>${cashFilter.incomeOnly?'Все движения':'Только поступления'}</button>`:''}</div>
 ${officeFilter?.empty?'<p class="muted">За выбранный период расходов с остатком к оплате нет.</p>':''}
 ${workbook.SheetNames.map((name,index)=>{
 const sheet=workbook.Sheets[name];
@@ -6062,6 +6077,9 @@ onclick="openReportSource(this)">Открыть запись</button>`:''}</td>`
 panel.querySelector('[data-download-report]').addEventListener('click',()=>XLSX.writeFile(workbook,filename));
 if(officeFilter)panel.querySelector('[data-office-unpaid]').addEventListener('click',()=>
 previewStatement('office',{from:officeFilter.from,to:officeFilter.to,unpaidOnly:!officeFilter.unpaidOnly}));
+
+if(cashFilter)panel.querySelector('[data-cash-income]').addEventListener('click',()=>
+previewStatement('cashflow',{from:cashFilter.from,to:cashFilter.to,incomeOnly:!cashFilter.incomeOnly}));
 
 el('content').appendChild(panel);
 panel.focus({preventScroll:true});
@@ -6103,7 +6121,8 @@ notify('Не удалось загрузить экспорт Excel. Обнов�
 return;
 }
 
-const statement=statementData(kind,from,to,unpaidOnly);
+const incomeOnly=kind==='cashflow'&&Boolean(options.incomeOnly);
+const statement=statementData(kind,from,to,unpaidOnly,incomeOnly);
 if(!statement)return;
 if(!statement.rows.length&&!statement.summary&&!(kind==='office'&&unpaidOnly)){
 notify('За выбранный период записей нет');
@@ -6117,7 +6136,8 @@ if(statement.supplierPlan)addExcelSheet(workbook,'График платежей'
 if(statement.supplierProjectPayments)addExcelSheet(workbook,'Оплаты по объектам',statement.supplierProjectPayments);
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
 showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx',
-kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length}:null);
+kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length}:null,
+kind==='cashflow'?{from,to,incomeOnly}:null);
 }
 
 function renderReports(){
