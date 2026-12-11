@@ -7114,18 +7114,23 @@ const r=clientReportInfo();
 if(!r)return;
 
 const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
-const supervisionRows=r.groups.flatMap(group=>group.rows).filter(operation=>
+const positions=r.groups.flatMap(group=>group.rows)
+.filter(operation=>n(operation.client_amount)>0);
+const defaultPositions=new Set(positions.filter(operation=>
 [categoryName(operation.category_id),operation.description].some(text=>supervisionName.test(text||''))
-);
-const supervisionTotal=sum(supervisionRows,'client_amount');
-const fgRows=new Set(supervisionRows);
+));
+
+function printData(fgRows){
 const clientGroups=r.groups.map(group=>{
 const rows=group.rows.filter(operation=>!fgRows.has(operation));
 return {...group,rows,total:sum(rows,'client_amount')};
 });
 const clientExpenses=clientGroups.flatMap(group=>group.rows);
 const clientSummary=summary([...clientExpenses,...r.incomes]);
-const printTotals={
+return {
+clientGroups,
+fgTotal:sum([...fgRows],'client_amount'),
+totals:{
 ...r,
 total:sum(clientExpenses,'client_amount'),
 spent:clientGroups[0].total,
@@ -7133,7 +7138,20 @@ waiting:clientGroups[1].total,
 clientBalance:round(r.received-clientGroups[0].total),
 balance:clientSummary.clientDebt,
 advance:clientSummary.clientAdvance
+}
 };
+}
+
+function printSummary(data){
+return clientTotals(data.totals,true).map(([label,amount],index)=>`
+<tr style="background:${index===3?'#ffe2e2':index===2?'#e8f6ee':index===5?'#edf1f6':'white'};
+color:${index===3||(index===2&&amount<0)?'#a51d1d':'#18263b'}">
+<td>${esc(label)}</td><td><b>${money(amount)}</b></td>
+</tr>`).join('')+(data.fgTotal>0?`
+<tr><td>Расход FG — Авторский надзор / Layihəyə Nəzarət Xidməti</td>
+<td><b>${money(data.fgTotal)}</b></td></tr>`:'');
+}
+const initial=printData(defaultPositions);
 
 const w=window.open('','_blank');
 
@@ -7271,9 +7289,16 @@ ${esc(r.selection.to||'Все даты')}
 </p>
 
 <form class="print-options" id="client-print-options">
-${supervisionRows.length?'':`<label for="supervision-amount">Авторский надзор / Layihəyə Nəzarət Xidməti, AZN
-<input id="supervision-amount" type="number" min="0" step="0.01" placeholder="Сумма для печати">
-</label>`}
+<details>
+<summary>Выбрать позиции для строки «Расход FG»</summary>
+<div>
+${positions.map((operation,index)=>`
+<label style="display:block;margin:5px 0">
+<input type="checkbox" name="fg-position" value="${index}" ${defaultPositions.has(operation)?'checked':''}>
+${esc(projectName(operation.project_id))} · ${esc(operation.description||categoryName(operation.category_id))} · ${money(operation.client_amount)}
+</label>`).join('')||'За выбранный период нет позиций со стоимостью.'}
+</div>
+</details>
 <button type="submit">Распечатать / Сохранить PDF</button>
 </form>
 
@@ -7288,40 +7313,10 @@ ${r.missing?`
 
 <table class="summary">
 
-<tbody>
-
-${clientTotals(printTotals,true).map((t,i)=>`
-
-<tr style="
-background:${i===3?'#ffe2e2':
-i===2?'#e8f6ee':
-i===5?'#edf1f6':'white'};
-
-color:${i===3||
-(i===2&&printTotals.clientBalance<0)
-?'#a51d1d':'#18263b'};
-">
-
-<td>${esc(t[0])}</td>
-
-<td><b>${money(t[1])}</b></td>
-
-</tr>
-
-`).join('')}
-
-<tr id="supervision-print" ${supervisionRows.length?'':'hidden'}>
-<td>Расход FG — Авторский надзор / Layihəyə Nəzarət Xidməti</td>
-<td><b id="supervision-print-amount">${supervisionRows.length?money(supervisionTotal):''}</b></td>
-</tr>
-
-</tbody>
-
+<tbody id="client-print-totals">${printSummary(initial)}</tbody>
 </table>
 
-${clientGroups.map(g=>
-clientPrintTable(g)
-).join('')}
+<div id="client-print-groups">${initial.clientGroups.map(clientPrintTable).join('')}</div>
 
 <h3>Поступления от заказчика</h3>
 
@@ -7384,18 +7379,17 @@ ${r.incomes.map(o=>`
 w.document.close();
 
 const options=w.document.getElementById('client-print-options');
-const input=w.document.getElementById('supervision-amount');
-const section=w.document.getElementById('supervision-print');
-const output=w.document.getElementById('supervision-print-amount');
 function updateSupervision(){
-const amount=input.valueAsNumber;
-section.hidden=!input.validity.valid||!Number.isFinite(amount)||amount<=0;
-output.textContent=section.hidden?'':money(amount);
+const selected=new Set([...options.querySelectorAll('input[name="fg-position"]:checked')]
+.map(input=>positions[Number(input.value)]));
+const data=printData(selected);
+w.document.getElementById('client-print-totals').innerHTML=printSummary(data);
+w.document.getElementById('client-print-groups').innerHTML=data.clientGroups.map(clientPrintTable).join('');
 }
-input?.addEventListener('input',updateSupervision);
+options.addEventListener('change',updateSupervision);
 options.addEventListener('submit',event=>{
 event.preventDefault();
-if(input)updateSupervision();
+updateSupervision();
 w.print();
 });
 
