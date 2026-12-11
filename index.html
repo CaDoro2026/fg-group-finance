@@ -3174,6 +3174,26 @@ btn.disabled=false;
 }
 }
 
+const operationEntryDateFormat=new Intl.DateTimeFormat('sv-SE',{
+timeZone:'Asia/Baku',year:'numeric',month:'2-digit',day:'2-digit'
+});
+
+function operationEntryDate(timestamp){
+if(!timestamp)return '';
+const date=new Date(timestamp);
+return Number.isFinite(date.getTime())?operationEntryDateFormat.format(date):'';
+}
+
+function showYesterdayOperations(){
+const date=new Date(operationEntryDate(new Date())+'T00:00:00Z');
+date.setUTCDate(date.getUTCDate()-1);
+el('operation-list-filters').reset();
+el('operation-filter-entered').value=date.toISOString().slice(0,10);
+el('operation-list-type').value='';
+sortOperationList();
+filterOperationList();
+}
+
 function renderOperations(){
 
 const rows=[...operations.filter(o=>!o.supplier_opening_debt),...bankFeeOperations(),...exchangeFeeOperations(),
@@ -3192,10 +3212,15 @@ ${supplierPaymentPanel()}
 <option value="date">По дате операции</option>
 </select></div>
 
+<div><label for="operation-filter-entered">Дата внесения</label>
+<input id="operation-filter-entered" type="date">
+<button type="button" class="light" onclick="showYesterdayOperations()">Вчера</button>
+</div>
+
 <details class="full"><summary>Дополнительные фильтры</summary><div class="formgrid">
-<div><label for="operation-filter-from">Дата с</label>
+<div><label for="operation-filter-from">Дата операции с</label>
 <input id="operation-filter-from" type="date"></div>
-<div><label for="operation-filter-to">Дата по</label>
+<div><label for="operation-filter-to">Дата операции по</label>
 <input id="operation-filter-to" type="date"></div>
 <div><label for="operation-filter-description">Описание</label>
 <input id="operation-filter-description" type="search"></div>
@@ -3220,7 +3245,8 @@ ${supplierPaymentPanel()}
 
 <thead>
 <tr>
-<th>Дата</th>
+<th>Дата операции</th>
+<th>Дата внесения</th>
 <th scope="col"><label for="operation-filter-project">Объект</label>
 <select id="operation-filter-project" form="operation-list-filters" onchange="filterOperationList()">
 <option value="">Все</option><option value="none">Без объекта</option>
@@ -3256,13 +3282,14 @@ ${rows.map(o=>`
 
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
 data-entry-id="${esc(o.origin_advance_id??o.origin_exchange_id??o.id)}"
-data-entry-created="${esc(o.created_at??'')}" data-entry-date="${esc(o.operation_date??'')}"
+data-entry-created="${esc(o.created_at??'')}" data-entered-date="${esc(operationEntryDate(o.created_at))}" data-entry-date="${esc(o.operation_date??'')}"
 data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
 data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
 data-category="${['bank_fee','exchange_fee'].includes(o.cash_role)?o.cash_role:o.category_id==null?'none':'id:'+esc(o.category_id)}"
 data-office="${projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис'}">
 
 <td>${esc(o.operation_date)}</td>
+<td>${esc(operationEntryDate(o.created_at)||'—')}</td>
 
 <td>${esc(projectName(o.project_id))}</td>
 
@@ -3320,7 +3347,7 @@ onclick="deleteOperation(this)">
 </tr>
 
 `).join('')}
-<tr id="operation-list-empty" ${rows.length?'hidden':''}><td colspan="11">Нет операций выбранного типа</td></tr>
+<tr id="operation-list-empty" ${rows.length?'hidden':''}><td colspan="12">Нет операций по выбранным фильтрам</td></tr>
 
 </tbody>
 
@@ -3361,6 +3388,7 @@ const category=val('operation-filter-category');
 const filter=key=>val('operation-filter-'+key).trim().toLocaleLowerCase('ru');
 const from=filter('from');
 const to=filter('to');
+const entered=filter('entered');
 const amount=filter('amount').replace(/\s/g,'').replace(',','.');
 const paid=filter('paid').replace(/\s/g,'').replace(',','.');
 const status=el('operation-list-status');
@@ -3368,12 +3396,12 @@ if([amount,paid].some(value=>value&&!Number.isFinite(Number(value)))){
 status.textContent='Введите сумму числом, например 646,00.';
 return;
 }
-const textFilters=[['description',4],['partner',5],['status',8]]
+const textFilters=[['description',5],['partner',6],['status',9]]
 .map(([key,index])=>[filter(key),index]);
 const rows=el('operation-list-rows').querySelectorAll('[data-operation-type]');
 let count=0;
 for(const row of rows){
-const date=row.cells[0].textContent.trim();
+const date=row.dataset.entryDate;
 const {operationType,office}=row.dataset;
 const matchesType=type==='office'||type==='non-office'
 ?operationType==='expense'&&(office==='true')===(type==='office')
@@ -3381,6 +3409,7 @@ const matchesType=type==='office'||type==='non-office'
 const matches=matchesType&&
 (!project||row.dataset.project===project)&&(!category||row.dataset.category===category)&&
 (!from||date>=from)&&(!to||date<=to)&&
+(!entered||row.dataset.enteredDate===entered)&&
 (!amount||Number(row.dataset.amount)===Number(amount))&&
 (!paid||Number(row.dataset.paid)===Number(paid))&&
 textFilters.every(([query,index])=>row.cells[index].textContent.toLocaleLowerCase('ru').includes(query));
