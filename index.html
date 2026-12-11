@@ -304,7 +304,6 @@ supplierDebt:round(cost-paid+rows.filter(o=>o.supplier_opening_debt).reduce((t,o
 clientDebt:round(positions.reduce((total,value)=>total+Math.max(0,value),0)),
 clientAdvance:round(positions.reduce((total,value)=>total+Math.max(0,-value),0)),
 balance:round(received-paid),
-balanceWithoutPlanned:round(received-(cost-planned)),
 clientAdvanceBalance:round(received-sum(expenses.filter(o=>o.work_status!=='planned'),'client_amount')),
 planned,
 completed:sum(expenses.filter(o=>
@@ -532,7 +531,6 @@ onclick="openProjectMetric('${key}')">
 :metric(key==='clientDebt'?'Долг заказчика':label,s[key],cls);
 return !dashboard&&index===1
 ?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
-+metric('Остаток без запланированных расходов',s.balanceWithoutPlanned,s.balanceWithoutPlanned<0?'red':'green')
 +metric('Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
 :card;
 }).join('')}
@@ -659,7 +657,6 @@ return `<div class="table-wrap">
 <th>Прибыль</th>
 <th>Долг клиента</th>
 <th>Остаток</th>
-<th>Остаток без запланированных расходов</th>
 <th>Остаток аванса</th>
 </tr>
 </thead>
@@ -682,7 +679,6 @@ ${esc(p.name)}
 <td>${s.missing?'Не определена':money(s.profit)}</td>
 <td>${money(s.clientDebt)}</td>
 <td>${money(s.balance)}</td>
-<td class="${s.balanceWithoutPlanned<0?'red':'green'}">${money(s.balanceWithoutPlanned)}</td>
 <td class="${s.clientAdvanceBalance<0?'red':'green'}">${money(s.clientAdvanceBalance)}</td>
 </tr>`;
 }).join('')}
@@ -6080,6 +6076,7 @@ const masters=unpaid.filter(isMaster);
 const suppliers=unpaid.filter(o=>!isMaster(o));
 const debt=items=>round(sum(items,'amount')-sum(items,'paid_amount'));
 const spent=round(s.client-supervisionTotal);
+const planned=sum(rows.filter(o=>o.operation_type==='expense'&&o.work_status==='planned'),'amount');
 return {activeRows,suppliers,masters,grid:[
 [
 ['Поступления',s.received],
@@ -6088,9 +6085,9 @@ return {activeRows,suppliers,masters,grid:[
 ['Остаток заказчика',round(s.received-s.client)]
 ],
 [
-['Запланировано',sum(rows.filter(o=>o.operation_type==='expense'&&o.work_status==='planned'),'amount')],
-['Осталось получить от заказчика',s.clientDebt],
-['Общая сумма затрат',spent],
+['Запланировано',planned],
+['Осталось получить от заказчика',summary(rows).clientDebt],
+['Общая сумма затрат',round(spent+planned)],
 ['Прибыль',s.missing?'Не определена':s.profit]
 ],
 [
@@ -6570,10 +6567,8 @@ table-layout:fixed;
 .internal-summary td{white-space:nowrap;font-weight:bold;font-variant-numeric:tabular-nums}
 .internal-summary tbody:nth-of-type(1) th{background:#dbeafb}
 .internal-summary tbody:nth-of-type(1) td{background:#f0f6ff}
-.internal-summary tbody:nth-of-type(2) th{background:#ddefe3}
-.internal-summary tbody:nth-of-type(2) td{background:#f0f8f2}
-.internal-summary tbody:nth-of-type(2) th:first-child{background:#ffebbb}
-.internal-summary tbody:nth-of-type(2) td:first-child{background:#fff6df}
+.internal-summary tbody:nth-of-type(2) th{background:#f8cfd2;color:#861b24}
+.internal-summary tbody:nth-of-type(2) td{background:#ffebed;color:#861b24}
 .internal-summary tbody:nth-of-type(3) th{background:#e8e1f4}
 .internal-summary tbody:nth-of-type(3) td{background:#f6f2fb}
 .internal-summary td.negative{color:#a51d1d}
