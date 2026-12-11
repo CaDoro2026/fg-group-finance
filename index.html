@@ -1915,6 +1915,7 @@ multiple accept="image/jpeg,image/png,image/webp,application/pdf">
 
 </div>
 
+<div id="opSaveError" role="alert"></div>
 <div class="actions">
 <button class="gold" id="saveOperationButton"
 onclick="saveOperation(this)">
@@ -2050,6 +2051,11 @@ target.innerHTML=fx?`<div class="notice">
 }
 }
 async function saveOperation(btn){
+const errorBox=el('opSaveError');
+errorBox.replaceChildren();
+function showSaveError(message){
+errorBox.innerHTML=`<div class="notice error">${esc(message)}</div>`;
+}
 const type=val('opType');
 const expense=type==='expense';
 const project=currentPage==='projects'
@@ -2059,17 +2065,16 @@ const old=operations.find(o=>
 same(o.id,editingOperation));
 
 if(old&&old.operation_type!==type){
-notify('Нельзя менять тип сохранённой операции','error');
+showSaveError('Нельзя менять тип сохранённой операции');
 return;
 }
 
-if(expense)calculateUnits();
 const fx=usdExchangeValues();
 if(fx&&(![fx.usd,fx.rate,fx.percent,fx.gross].every(Number.isFinite)||
 fx.usd<=0||fx.rate<=0||fx.gross<=0||fx.percent<0||fx.percent>100||
 Math.round(fx.usd*100)/100!==fx.usd||Math.round(fx.rate*1000000)/1000000!==fx.rate||
 Math.round(fx.percent*10000)/10000!==fx.percent)){
-notify('Проверьте сумму в USD, курс и процент комиссии','error');
+showSaveError('Проверьте сумму в USD, курс и процент комиссии');
 return;
 }
 if(fx)syncOperationExchange();
@@ -2080,33 +2085,37 @@ const paid=n(val('opPaid'));
 const advance=expense?val('opAdvance'):'';
 const cashAccount=advance?'':val('opCashAccount');
 if(paid>0&&!advance&&!cashAccount){
-notify('Выберите кассовый счёт для фактической оплаты','error');
+showSaveError('Выберите кассовый счёт для фактической оплаты');
 return;
 }
 
 const client=val('opClient')===''
 ?null:n(val('opClient'));
 
+if(paid>amount){
+showSaveError('Фактическая оплата превышает общую сумму расхода или поступления. Проверьте обе суммы.');
+return;
+}
+
 if(!val('opDescription')||
 !val('opDate')||
 amount<=0||
 paid<0||
-paid>amount||
 (expense&&quantity<=0)||
-(expense&&project&&client===null)||
+(expense&&project&&client===null&&(!old||old.client_amount!=null))||
 (expense&&client!==null&&client<0)){
-notify('Проверьте описание, дату и суммы','error');
+showSaveError('Проверьте описание, дату и суммы');
 return;
 }
 
 if(old&&expense&&clientReceived(old)>n(client)){
-notify('Стоимость клиенту меньше полученной оплаты','error');
+showSaveError('Стоимость клиенту меньше полученной оплаты');
 return;
 }
 
 if(old&&expense&&!same(old.project_id,project)&&
 operations.some(p=>same(p.client_charge_id,old.id))){
-notify('Нельзя менять объект позиции с оплатами','error');
+showSaveError('Нельзя менять объект позиции с оплатами');
 return;
 }
 
@@ -2118,7 +2127,7 @@ if(!charge||expense||
 !same(charge.project_id,project)||
 paid!==amount||
 paid>round(clientOutstanding(charge)+n(old.paid_amount))){
-notify('Проверьте сумму связанной оплаты','error');
+showSaveError('Проверьте сумму связанной оплаты');
 return;
 }
 }
@@ -2134,12 +2143,12 @@ const allowed=[
 
 if(files.some(f=>
 f.size>20971520||!allowed.includes(f.type))){
-notify('Допустимы JPG, PNG, WEBP и PDF до 20 МБ','error');
+showSaveError('Допустимы JPG, PNG, WEBP и PDF до 20 МБ');
 return;
 }
 
 if(files.length&&!receiptAccess){
-notify('Нет разрешения на загрузку документов','error');
+showSaveError('Нет разрешения на загрузку документов');
 return;
 }
 
@@ -2243,7 +2252,7 @@ notify('Операция успешно сохранена');
 }
 
 }catch(e){
-notify(e.message,'error');
+showSaveError(e.message);
 }finally{
 btn.disabled=false;
 }
