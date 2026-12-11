@@ -2082,15 +2082,15 @@ if(fx)syncOperationExchange();
 const quantity=n(val('opQuantity'));
 const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
-const advance=expense?val('opAdvance'):'';
-const cashAccount=advance?'':val('opCashAccount');
+const client=val('opClient')===''?null:n(val('opClient'));
+const zeroCostCharge=expense&&Boolean(project)&&val('opAmount')!==''&&
+amount===0&&client>0&&paid===0;
+const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
+const cashAccount=advance||zeroCostCharge?'':val('opCashAccount');
 if(paid>0&&!advance&&!cashAccount){
 showSaveError('Выберите кассовый счёт для фактической оплаты');
 return;
 }
-
-const client=val('opClient')===''
-?null:n(val('opClient'));
 
 if(paid>amount){
 showSaveError('Фактическая оплата превышает общую сумму расхода или поступления. Проверьте обе суммы.');
@@ -2099,7 +2099,7 @@ return;
 
 if(!val('opDescription')||
 !val('opDate')||
-amount<=0||
+(amount<=0&&!zeroCostCharge)||
 paid<0||
 (expense&&quantity<=0)||
 (expense&&project&&client===null&&(!old||old.client_amount!=null))||
