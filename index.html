@@ -7114,11 +7114,16 @@ const r=clientReportInfo();
 if(!r)return;
 
 const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
-const positions=r.groups.flatMap(group=>group.rows)
-.filter(operation=>n(operation.client_amount)>0);
-const defaultPositions=new Set(positions.filter(operation=>
-[categoryName(operation.category_id),operation.description].some(text=>supervisionName.test(text||''))
-));
+const operationNames=operation=>[categoryName(operation.category_id),operation.description];
+const isSupervision=operation=>operationNames(operation).some(text=>supervisionName.test(text||''));
+const positions=r.groups.flatMap(group=>group.rows).filter(operation=>
+n(operation.client_amount)>0&&(isSupervision(operation)||
+operationNames(operation).some(text=>/^fg$/i.test(String(text??'').trim())))
+);
+const namedPositions=positions.filter(isSupervision);
+const defaultPosition=namedPositions.length===1?namedPositions[0]:
+positions.length===1?positions[0]:null;
+const defaultPositions=new Set(defaultPosition?[defaultPosition]:[]);
 
 function printData(fgRows){
 const clientGroups=r.groups.map(group=>{
@@ -7143,13 +7148,15 @@ advance:clientSummary.clientAdvance
 }
 
 function printSummary(data){
+const supervisionRow=data.fgTotal>0?`
+<tr><td>Авторский надзор — Layihəyə Nəzarət Xidməti</td>
+<td><b>${money(data.fgTotal)}</b></td></tr>`:'';
 return clientTotals(data.totals,true).map(([label,amount],index)=>`
+${index===1?supervisionRow:''}
 <tr style="background:${index===3?'#ffe2e2':index===2?'#e8f6ee':index===5?'#edf1f6':'white'};
 color:${index===3||(index===2&&amount<0)?'#a51d1d':'#18263b'}">
 <td>${esc(label)}</td><td><b>${money(amount)}</b></td>
-</tr>`).join('')+(data.fgTotal>0?`
-<tr><td>Расход FG — Авторский надзор / Layihəyə Nəzarət Xidməti</td>
-<td><b>${money(data.fgTotal)}</b></td></tr>`:'');
+</tr>`).join('');
 }
 const initial=printData(defaultPositions);
 
@@ -7290,13 +7297,13 @@ ${esc(r.selection.to||'Все даты')}
 
 <form class="print-options" id="client-print-options">
 <details>
-<summary>Выбрать позиции для строки «Расход FG»</summary>
+<summary>Выбрать запись авторского надзора</summary>
 <div>
 ${positions.map((operation,index)=>`
 <label style="display:block;margin:5px 0">
-<input type="checkbox" name="fg-position" value="${index}" ${defaultPositions.has(operation)?'checked':''}>
+<input type="radio" name="fg-position" value="${index}" ${defaultPositions.has(operation)?'checked':''}>
 ${esc(projectName(operation.project_id))} · ${esc(operation.description||categoryName(operation.category_id))} · ${money(operation.client_amount)}
-</label>`).join('')||'За выбранный период нет позиций со стоимостью.'}
+</label>`).join('')||'За выбранный период нет записей «Авторский надзор» или «FG» со стоимостью для клиента.'}
 </div>
 </details>
 <button type="submit">Распечатать / Сохранить PDF</button>
