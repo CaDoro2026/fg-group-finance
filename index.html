@@ -7113,6 +7113,28 @@ const r=clientReportInfo();
 
 if(!r)return;
 
+const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
+const supervisionRows=r.groups.flatMap(group=>group.rows).filter(operation=>
+[categoryName(operation.category_id),operation.description].some(text=>supervisionName.test(text||''))
+);
+const supervisionTotal=sum(supervisionRows,'client_amount');
+const fgRows=new Set(supervisionRows);
+const clientGroups=r.groups.map(group=>{
+const rows=group.rows.filter(operation=>!fgRows.has(operation));
+return {...group,rows,total:sum(rows,'client_amount')};
+});
+const clientExpenses=clientGroups.flatMap(group=>group.rows);
+const clientSummary=summary([...clientExpenses,...r.incomes]);
+const printTotals={
+...r,
+total:sum(clientExpenses,'client_amount'),
+spent:clientGroups[0].total,
+waiting:clientGroups[1].total,
+clientBalance:round(r.received-clientGroups[0].total),
+balance:clientSummary.clientDebt,
+advance:clientSummary.clientAdvance
+};
+
 const w=window.open('','_blank');
 
 if(!w){
@@ -7249,19 +7271,11 @@ ${esc(r.selection.to||'Все даты')}
 </p>
 
 <form class="print-options" id="client-print-options">
-<label for="supervision-amount">Авторский надзор / Layihəyə Nəzarət Xidməti, AZN
+${supervisionRows.length?'':`<label for="supervision-amount">Авторский надзор / Layihəyə Nəzarət Xidməti, AZN
 <input id="supervision-amount" type="number" min="0" step="0.01" placeholder="Сумма для печати">
-</label>
+</label>`}
 <button type="submit">Распечатать / Сохранить PDF</button>
 </form>
-
-<section id="supervision-print" hidden>
-<h3>Авторский надзор — Layihəyə Nəzarət Xidməti</h3>
-<table class="summary"><tbody><tr>
-<th scope="row">Стоимость услуги</th>
-<td id="supervision-print-amount"></td>
-</tr></tbody></table>
-</section>
 
 <h3>Финансовые итоги</h3>
 
@@ -7276,7 +7290,7 @@ ${r.missing?`
 
 <tbody>
 
-${clientTotals(r,true).map((t,i)=>`
+${clientTotals(printTotals,true).map((t,i)=>`
 
 <tr style="
 background:${i===3?'#ffe2e2':
@@ -7284,7 +7298,7 @@ i===2?'#e8f6ee':
 i===5?'#edf1f6':'white'};
 
 color:${i===3||
-(i===2&&r.clientBalance<0)
+(i===2&&printTotals.clientBalance<0)
 ?'#a51d1d':'#18263b'};
 ">
 
@@ -7296,11 +7310,16 @@ color:${i===3||
 
 `).join('')}
 
+<tr id="supervision-print" ${supervisionRows.length?'':'hidden'}>
+<td>Расход FG — Авторский надзор / Layihəyə Nəzarət Xidməti</td>
+<td><b id="supervision-print-amount">${supervisionRows.length?money(supervisionTotal):''}</b></td>
+</tr>
+
 </tbody>
 
 </table>
 
-${r.groups.map(g=>
+${clientGroups.map(g=>
 clientPrintTable(g)
 ).join('')}
 
@@ -7373,10 +7392,10 @@ const amount=input.valueAsNumber;
 section.hidden=!input.validity.valid||!Number.isFinite(amount)||amount<=0;
 output.textContent=section.hidden?'':money(amount);
 }
-input.addEventListener('input',updateSupervision);
+input?.addEventListener('input',updateSupervision);
 options.addEventListener('submit',event=>{
 event.preventDefault();
-updateSupervision();
+if(input)updateSupervision();
 w.print();
 });
 
