@@ -3235,6 +3235,7 @@ ${supplierPaymentPanel()}
 </div></details>
 <div class="actions full">
 <button type="button" class="light" onclick="el('operation-list-filters').reset();sortOperationList();filterOperationList()">Сбросить фильтры</button>
+<button type="button" class="gold" id="operation-list-export" onclick="exportOperationList()">Скачать выбранное в Excel</button>
 <a class="project-link" href="#operation-entry">Добавить доход или расход</a>
 </div>
 </form>
@@ -3392,14 +3393,16 @@ const entered=filter('entered');
 const amount=filter('amount').replace(/\s/g,'').replace(',','.');
 const paid=filter('paid').replace(/\s/g,'').replace(',','.');
 const status=el('operation-list-status');
+const exportButton=el('operation-list-export');
 if([amount,paid].some(value=>value&&!Number.isFinite(Number(value)))){
 status.textContent='Введите сумму числом, например 646,00.';
+exportButton.disabled=true;
 return;
 }
 const textFilters=[['description',5],['partner',6],['status',9]]
 .map(([key,index])=>[filter(key),index]);
 const rows=el('operation-list-rows').querySelectorAll('[data-operation-type]');
-let count=0;
+const matched=[];
 for(const row of rows){
 const date=row.dataset.entryDate;
 const {operationType,office}=row.dataset;
@@ -3414,10 +3417,50 @@ const matches=matchesType&&
 (!paid||Number(row.dataset.paid)===Number(paid))&&
 textFilters.every(([query,index])=>row.cells[index].textContent.toLocaleLowerCase('ru').includes(query));
 row.hidden=!matches;
-if(matches)count++;
+if(matches)matched.push(row);
 }
-el('operation-list-empty').hidden=count!==0;
-status.textContent='Операций: '+count+' из '+rows.length;
+el('operation-list-empty').hidden=matched.length!==0;
+exportButton.disabled=matched.length===0;
+status.textContent='Операций: '+matched.length+' из '+rows.length+
+operationListTotals(matched).map(total=>
+` · ${total.label}: ${money(total.amount)} · ${total.paidLabel}: ${money(total.paid)}`).join('');
+}
+
+function operationListTotals(rows){
+return [
+{type:'expense',label:'Расходы',paidLabel:'Оплачено'},
+{type:'income',label:'Доходы',paidLabel:'Получено'}
+].flatMap(total=>{
+const matched=rows.filter(row=>row.dataset.operationType===total.type);
+return matched.length?[{
+...total,
+amount:round(matched.reduce((sum,row)=>sum+n(row.dataset.amount),0)),
+paid:round(matched.reduce((sum,row)=>sum+n(row.dataset.paid),0))
+}]:[];
+});
+}
+
+function exportOperationList(){
+if(typeof XLSX==='undefined'||loadErrors.length){
+notify('Excel или данные операций не загрузились. Обновите страницу.','error');
+return;
+}
+const rows=[...el('operation-list-rows').querySelectorAll('[data-operation-type]:not([hidden])')];
+if(!rows.length)return;
+const filter=el('operation-filter-category');
+const category=filter.value?filter.selectedOptions[0].textContent.trim():'Все категории';
+const data=[
+['Дата операции','Дата внесения','Объект','Тип','Категория','Описание','Поставщик / заказчик','Сумма, AZN','Фактическая оплата, AZN','Статус исполнения'],
+...rows.map(row=>[...row.cells].slice(0,10).map((cell,index)=>
+index===7?n(row.dataset.amount):index===8?n(row.dataset.paid):cell.textContent.trim()))
+];
+const totals=[['Категория',category],[],['Операции','Сумма, AZN','Фактическая оплата, AZN'],
+...operationListTotals(rows).map(total=>[total.label,total.amount,total.paid])];
+const wb=XLSX.utils.book_new();
+addExcelSheet(wb,'Операции',data);
+addExcelSheet(wb,'Итоги',totals);
+const filename=category.replace(/[\\/:*?"<>|]/g,'_').slice(0,80);
+XLSX.writeFile(wb,'Операции — '+filename+' — '+today()+'.xlsx');
 }
 
 function bankFeeOperations(){
