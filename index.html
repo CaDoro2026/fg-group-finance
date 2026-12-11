@@ -7116,13 +7116,10 @@ if(!r)return;
 const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
 const operationNames=operation=>[categoryName(operation.category_id),operation.description];
 const isSupervision=operation=>operationNames(operation).some(text=>supervisionName.test(text||''));
-const positions=r.groups.flatMap(group=>group.rows).filter(operation=>
-n(operation.client_amount)>0&&(isSupervision(operation)||
-operationNames(operation).some(text=>/^fg$/i.test(String(text??'').trim())))
-);
+const positions=r.groups.flatMap(group=>group.rows)
+.filter(operation=>n(operation.client_amount)>0);
 const namedPositions=positions.filter(isSupervision);
-const defaultPosition=namedPositions.length===1?namedPositions[0]:
-positions.length===1?positions[0]:null;
+const defaultPosition=namedPositions.length===1?namedPositions[0]:null;
 const defaultPositions=new Set(defaultPosition?[defaultPosition]:[]);
 
 function printData(fgRows){
@@ -7132,15 +7129,16 @@ return {...group,rows,total:sum(rows,'client_amount')};
 });
 const clientExpenses=clientGroups.flatMap(group=>group.rows);
 const clientSummary=summary([...clientExpenses,...r.incomes]);
+const fgTotal=sum([...fgRows],'client_amount');
 return {
 clientGroups,
-fgTotal:sum([...fgRows],'client_amount'),
+fgTotal,
 totals:{
 ...r,
 total:sum(clientExpenses,'client_amount'),
 spent:clientGroups[0].total,
 waiting:clientGroups[1].total,
-clientBalance:round(r.received-clientGroups[0].total),
+clientBalance:round(r.received-clientGroups[0].total-fgTotal),
 balance:clientSummary.clientDebt,
 advance:clientSummary.clientAdvance
 }
@@ -7296,16 +7294,15 @@ ${esc(r.selection.to||'Все даты')}
 </p>
 
 <form class="print-options" id="client-print-options">
-<details>
-<summary>Выбрать запись авторского надзора</summary>
-<div>
+<label for="fg-print-position">Авторский надзор — выберите запись по сумме и описанию
+<select id="fg-print-position" name="fg-position">
+<option value="">Не выбрано</option>
 ${positions.map((operation,index)=>`
-<label style="display:block;margin:5px 0">
-<input type="radio" name="fg-position" value="${index}" ${defaultPositions.has(operation)?'checked':''}>
-${esc(projectName(operation.project_id))} · ${esc(operation.description||categoryName(operation.category_id))} · ${money(operation.client_amount)}
-</label>`).join('')||'За выбранный период нет записей «Авторский надзор» или «FG» со стоимостью для клиента.'}
-</div>
-</details>
+<option value="${index}" ${defaultPositions.has(operation)?'selected':''}>
+${money(operation.client_amount)} · ${esc(operation.operation_date)} · ${esc(operation.description||categoryName(operation.category_id))} · ${esc(projectName(operation.project_id))}
+</option>`).join('')}
+</select>
+</label>
 <button type="submit">Распечатать / Сохранить PDF</button>
 </form>
 
@@ -7387,9 +7384,9 @@ w.document.close();
 
 const options=w.document.getElementById('client-print-options');
 function updateSupervision(){
-const selected=new Set([...options.querySelectorAll('input[name="fg-position"]:checked')]
-.map(input=>positions[Number(input.value)]));
-const data=printData(selected);
+const value=options.elements.namedItem('fg-position').value;
+const selected=value===''?null:positions[Number(value)];
+const data=printData(new Set(selected?[selected]:[]));
 w.document.getElementById('client-print-totals').innerHTML=printSummary(data);
 w.document.getElementById('client-print-groups').innerHTML=data.clientGroups.map(clientPrintTable).join('');
 }
