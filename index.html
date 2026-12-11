@@ -281,6 +281,7 @@ o.operation_type==='income');
 const cost=sum(expenses,'amount');
 const client=sum(expenses,'client_amount');
 const paid=sum(expenses,'paid_amount');
+const planned=sum(expenses.filter(o=>o.work_status==='planned'),'amount');
 const received=sum(incomes,'paid_amount');
 const netByProject=new Map();
 for(const row of rows){
@@ -303,8 +304,8 @@ supplierDebt:round(cost-paid+rows.filter(o=>o.supplier_opening_debt).reduce((t,o
 clientDebt:round(positions.reduce((total,value)=>total+Math.max(0,value),0)),
 clientAdvance:round(positions.reduce((total,value)=>total+Math.max(0,-value),0)),
 balance:round(received-paid),
-planned:sum(expenses.filter(o=>
-o.work_status==='planned'),'amount'),
+balanceWithoutPlanned:round(received-(cost-planned)),
+planned,
 completed:sum(expenses.filter(o=>
 o.work_status==='completed'),'amount'),
 missing:expenses.some(o=>o.client_amount==null)
@@ -523,12 +524,14 @@ function summaryCards(s,{dashboard=false}={}){
 return `<div class="cards">
 ${dashboard?'':metric('Поступления',s.received,'green')}
 ${projectMetrics.map(([key,label,cls],index)=>{
+if(!dashboard&&key==='cost')return '';
 const card=dashboard?`<a class="card card-link" href="#project-metric"
 onclick="openProjectMetric('${key}')">
 <small>${label}</small><div class="value ${cls}">${money(s[key])}</div></a>`
 :metric(key==='clientDebt'?'Долг заказчика':label,s[key],cls);
 return !dashboard&&index===1
 ?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
++metric('Остаток без запланированных расходов',s.balanceWithoutPlanned,s.balanceWithoutPlanned<0?'red':'green')
 :card;
 }).join('')}
 </div>`;
@@ -655,6 +658,7 @@ return `<div class="table-wrap">
 <th>Долг клиента</th>
 <th>Незачтённый аванс</th>
 <th>Остаток</th>
+<th>Остаток без запланированных расходов</th>
 </tr>
 </thead>
 <tbody>
@@ -677,6 +681,7 @@ ${esc(p.name)}
 <td>${money(s.clientDebt)}</td>
 <td>${money(s.clientAdvance)}</td>
 <td>${money(s.balance)}</td>
+<td class="${s.balanceWithoutPlanned<0?'red':'green'}">${money(s.balanceWithoutPlanned)}</td>
 </tr>`;
 }).join('')}
 </tbody>
