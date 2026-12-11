@@ -7190,9 +7190,13 @@ size:A4 landscape;
 margin:10mm;
 }
 
+.print-options{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0}
+.print-options label{display:grid;gap:5px}
+.print-options input{padding:8px;border:1px solid #c4cbd3;border-radius:4px}
+
 @media print{
 
-button{
+.print-options,button{
 display:none;
 }
 
@@ -7244,9 +7248,20 @@ ${esc(r.selection.to||'Все даты')}
 Дата формирования: ${today()}
 </p>
 
-<button onclick="window.print()">
-Распечатать / Сохранить PDF
-</button>
+<form class="print-options" id="client-print-options">
+<label for="supervision-amount">Авторский надзор / Layihəyə Nəzarət Xidməti, AZN
+<input id="supervision-amount" type="number" min="0" step="0.01" placeholder="Сумма для печати">
+</label>
+<button type="submit">Распечатать / Сохранить PDF</button>
+</form>
+
+<section id="supervision-print" hidden>
+<h3>Авторский надзор — Layihəyə Nəzarət Xidməti</h3>
+<table class="summary"><tbody><tr>
+<th scope="row">Стоимость услуги</th>
+<td id="supervision-print-amount"></td>
+</tr></tbody></table>
+</section>
 
 <h3>Финансовые итоги</h3>
 
@@ -7348,6 +7363,22 @@ ${r.incomes.map(o=>`
 `);
 
 w.document.close();
+
+const options=w.document.getElementById('client-print-options');
+const input=w.document.getElementById('supervision-amount');
+const section=w.document.getElementById('supervision-print');
+const output=w.document.getElementById('supervision-print-amount');
+function updateSupervision(){
+const amount=input.valueAsNumber;
+section.hidden=!input.validity.valid||!Number.isFinite(amount)||amount<=0;
+output.textContent=section.hidden?'':money(amount);
+}
+input.addEventListener('input',updateSupervision);
+options.addEventListener('submit',event=>{
+event.preventDefault();
+updateSupervision();
+w.print();
+});
 
 };
 
