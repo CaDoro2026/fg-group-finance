@@ -2555,6 +2555,22 @@ onclick="fgExportFiltered()">
 const filterStyle=document.createElement('style');
 
 filterStyle.textContent=`
+#fgExpenseTools .formgrid{
+grid-template-columns:repeat(auto-fill,minmax(min(100%,185px),210px));
+gap:8px 10px;
+}
+#fgExpenseTools .formgrid > div{min-width:0}
+#fgExpenseTools .formgrid label{margin-bottom:3px}
+#fgExpenseTools .formgrid input,#fgExpenseTools .formgrid select{
+box-sizing:border-box;
+width:100%;
+min-width:0;
+height:30px;
+padding:3px 7px;
+border-radius:3px;
+font-size:12px;
+}
+#fgExpenseTools .formgrid select{text-overflow:ellipsis}
 #fgExpenseTable .expense-scrollbar{
 overflow-x:scroll;
 overflow-y:hidden;
@@ -2610,11 +2626,22 @@ text-align:center;
 #fgExpenseTable tfoot td{
 white-space:nowrap;
 }
-#fgExpenseTable tbody td:last-child > button{
-display:block;
-margin:2px 0;
-white-space:normal;
+#fgExpenseTable tbody td{
+padding-block:4px;
+line-height:1.25;
 }
+#fgExpenseTable tbody button{
+padding:3px 6px;
+font-size:12px;
+line-height:1.25;
+}
+#fgExpenseTable tbody .project-link{padding-inline:0}
+#fgExpenseTable .expense-row-actions{
+display:flex;
+flex-wrap:wrap;
+gap:3px 4px;
+}
+#fgExpenseTable .expense-row-actions button{white-space:nowrap}
 
 #fgExpenseTable tfoot td{
 background:#e7edf5;
@@ -2747,7 +2774,7 @@ ${esc(value===''?'—':value)}
 return `
 <tr class="${executionClass(o)}">
 ${cells}
-<td>
+<td><div class="expense-row-actions">
 
 <button class="light"
 onclick="editOperation(${Number(o.id)})">
@@ -2765,7 +2792,7 @@ onclick="deleteOperation(${Number(o.id)})">
 Удалить
 </button>
 
-</td>
+</div></td>
 </tr>`;
 
 }).join('');
