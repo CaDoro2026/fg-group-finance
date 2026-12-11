@@ -441,6 +441,7 @@ department:currentPage==='cash'?activeCashDepartment:''
 }
 
 function showPage(page,cashDepartment=''){
+expenseScrollbarObserver?.disconnect();
 const linkedDepartment=cashDepartmentLinks.find(([,hash])=>location.hash===hash);
 if(linkedDepartment&&(page!=='cash'||cashDepartment!==linkedDepartment[0])){
 history.replaceState(history.state,'',location.pathname+location.search);
@@ -2505,6 +2506,18 @@ oninput="fgSearch(this.value)">
 </div>
 
 <div>
+<label for="fg-expense-category">Категория</label>
+<select id="fg-expense-category" onchange="fgSetFilter(1,this.value)">${expenseFilterOptions(1)}</select>
+</div>
+<div>
+<label for="fg-expense-status">Статус исполнения</label>
+<select id="fg-expense-status" onchange="fgSetFilter(15,this.value)">${expenseFilterOptions(15)}</select>
+</div>
+<div>
+<label for="fg-expense-partner">Поставщик / мастер</label>
+<select id="fg-expense-partner" onchange="fgSetFilter(3,this.value)">${expenseFilterOptions(3)}</select>
+</div>
+<div>
 <label>Дата от</label>
 <input type="date" value="${esc(s.from)}"
 onchange="fgDateFilter('from',this.value)">
@@ -2517,6 +2530,14 @@ onchange="fgDateFilter('to',this.value)">
 </div>
 
 </div>
+<details>
+<summary>Дополнительные фильтры</summary>
+<div class="formgrid">
+${expenseColumns.map((column,index)=>[1,3,15].includes(index)?'':`<div>
+<label for="fg-extra-filter-${index}">${esc(column[0])}</label>
+<select id="fg-extra-filter-${index}" onchange="fgSetFilter(${index},this.value)">${expenseFilterOptions(index)}</select>
+</div>`).join('')}
+</div></details>
 
 <div class="actions">
 <button class="light"
@@ -2534,15 +2555,25 @@ onclick="fgExportFiltered()">
 const filterStyle=document.createElement('style');
 
 filterStyle.textContent=`
+#fgExpenseTable .expense-scrollbar{
+overflow-x:scroll;
+overflow-y:hidden;
+margin-bottom:6px;
+min-height:1rem;
+}
+#fgExpenseTable .expense-scrollbar-track{height:1px}
+#fgExpenseTable .expense-table-window{max-height:65vh;overflow:auto}
+#fgExpenseTable th{position:sticky;top:0;z-index:1}
 #fgExpenseTable table{
-min-width:2400px;
+width:max-content;
+min-width:100%;
 }
 
 #fgExpenseTable th{
 background:#17263d;
 color:white;
 vertical-align:top;
-white-space:nowrap;
+white-space:normal;
 }
 
 #fgExpenseTable th select{
@@ -2561,8 +2592,28 @@ padding:4px;
 font-size:12px;
 }
 
-#fgExpenseTable td{
+#fgExpenseTable th,#fgExpenseTable td{
+padding:7px 8px;
+max-width:10rem;
+overflow-wrap:anywhere;
+}
+#fgExpenseTable th:nth-child(3),#fgExpenseTable tbody td:nth-child(3){
+max-width:13rem;
+}
+#fgExpenseTable th:nth-child(5),#fgExpenseTable th:nth-child(6),
+#fgExpenseTable tbody td:nth-child(5),#fgExpenseTable tbody td:nth-child(6){
+width:4rem;
+max-width:4rem;
+text-align:center;
+}
+#fgExpenseTable tbody td:nth-child(n+7):nth-child(-n+15),
+#fgExpenseTable tfoot td{
 white-space:nowrap;
+}
+#fgExpenseTable tbody td:last-child > button{
+display:block;
+margin:2px 0;
+white-space:normal;
 }
 
 #fgExpenseTable tfoot td{
@@ -2574,13 +2625,61 @@ border-top:2px solid #c5a15b;
 
 document.head.appendChild(filterStyle);
 
+let expenseScrollbarObserver;
+
+function syncExpenseScrollbars(target,left,top){
+expenseScrollbarObserver?.disconnect();
+const upper=target.querySelector('.expense-scrollbar');
+const track=upper.firstElementChild;
+const tableWindow=target.querySelector('.expense-table-window');
+const table=tableWindow.querySelector('table');
+const resize=()=>{
+track.style.width=tableWindow.scrollWidth+'px';
+upper.scrollLeft=tableWindow.scrollLeft;
+};
+resize();
+tableWindow.scrollLeft=left;
+tableWindow.scrollTop=top;
+upper.scrollLeft=tableWindow.scrollLeft;
+upper.addEventListener('scroll',()=>{
+if(tableWindow.scrollLeft!==upper.scrollLeft)tableWindow.scrollLeft=upper.scrollLeft;
+});
+tableWindow.addEventListener('scroll',()=>{
+if(upper.scrollLeft!==tableWindow.scrollLeft)upper.scrollLeft=tableWindow.scrollLeft;
+});
+if(typeof ResizeObserver!=='undefined'){
+expenseScrollbarObserver=new ResizeObserver(resize);
+expenseScrollbarObserver.observe(tableWindow);
+expenseScrollbarObserver.observe(table);
+}
+}
+
+function projectExpenseCategoryTotals(rows){
+const totals=new Map();
+for(const row of rows){
+const key=row.category_id==null||row.category_id===''?null:String(row.category_id);
+let entry=totals.get(key);
+if(!entry){
+const name=key===null?'Без категории':categoryName(row.category_id);
+entry={name:name==='—'?'Категория №'+key:name,amount:0};
+totals.set(key,entry);
+}
+entry.amount+=n(row.amount);
+}
+return [...totals.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+}
+
 function renderFilteredExpenses(){
 const target=el('fgExpenseTable');
 if(!target)return;
 
+const oldWindow=target.querySelector('.expense-table-window');
+const previousLeft=oldWindow?.scrollLeft??0;
+const previousTop=oldWindow?.scrollTop??0;
 const rows=filteredExpenses();
 const s=expenseState();
 const t=summary(rows);
+const byCategory=projectExpenseCategoryTotals(rows);
 
 const headers=expenseColumns.map((c,i)=>`
 <th>
@@ -2591,9 +2690,6 @@ ${s.sort===i
 :'↕'}
 </button>
 
-<select onchange="fgSetFilter(${i},this.value)">
-${expenseFilterOptions(i)}
-</select>
 </th>`).join('');
 
 const body=rows.map(o=>{
@@ -2675,7 +2771,10 @@ onclick="deleteOperation(${Number(o.id)})">
 }).join('');
 
 target.innerHTML=`
-
+<div class="cards" aria-label="Суммы расходов по выбранным фильтрам">
+${metric('Всего расходов по фильтру',t.cost)}
+${byCategory.map(({name,amount})=>metric(name,round(amount))).join('')}
+</div>
 <div class="notice">
 Показано: <b>${rows.length}</b>
 из ${expenseRows().length} расходов
@@ -2687,7 +2786,8 @@ target.innerHTML=`
 <b class="green">${money(t.completed)}</b>
 </div>
 
-<div class="table-wrap">
+<div class="expense-scrollbar" tabindex="0" role="region" aria-label="Горизонтальная прокрутка расходов"><div class="expense-scrollbar-track"></div></div>
+<div class="table-wrap expense-table-window" tabindex="0" role="region" aria-label="Таблица расходов объекта">
 <table>
 
 <thead>
@@ -2720,6 +2820,7 @@ a+clientOutstanding(o),0))}</td>
 
 </table>
 </div>`;
+syncExpenseScrollbars(target,previousLeft,previousTop);
 }
 
 function fgExportFiltered(){
