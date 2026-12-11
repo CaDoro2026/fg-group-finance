@@ -516,7 +516,6 @@ const projectMetrics=[
 ['profit','Расчётная прибыль',''],
 ['supplierDebt','Долг поставщикам','red'],
 ['clientDebt','Общий долг заказчиков','red'],
-['clientAdvance','Незачтённые авансы заказчиков','green'],
 ['planned','Запланированные расходы','red'],
 ['completed','Выполненные расходы','green']
 ];
@@ -658,7 +657,6 @@ return `<div class="table-wrap">
 <th>Цена клиенту</th>
 <th>Прибыль</th>
 <th>Долг клиента</th>
-<th>Незачтённый аванс</th>
 <th>Остаток</th>
 <th>Остаток без запланированных расходов</th>
 <th>Остаток аванса по ценам клиента</th>
@@ -682,7 +680,6 @@ ${esc(p.name)}
 <td>${money(s.client)}</td>
 <td>${s.missing?'Не определена':money(s.profit)}</td>
 <td>${money(s.clientDebt)}</td>
-<td>${money(s.clientAdvance)}</td>
 <td>${money(s.balance)}</td>
 <td class="${s.balanceWithoutPlanned<0?'red':'green'}">${money(s.balanceWithoutPlanned)}</td>
 <td class="${s.clientAdvanceBalance<0?'red':'green'}">${money(s.clientAdvanceBalance)}</td>
