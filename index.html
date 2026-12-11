@@ -415,7 +415,7 @@ budgets:'Бюджеты',
 partners:'Поставщики и заказчики',
 categories:'Категории',
 documents:'Чеки и накладные',
-receiptTrace:'Разбивка по поступлениям',
+receiptTrace:'Отчёт по тратам',
 reports:'Отчёты Excel'
 };
 
@@ -488,7 +488,7 @@ case 'partners':renderPartners();break;
 case 'categories':renderCategories();break;
 case 'documents':renderDocuments();break;
 case 'reports':renderReports();renderStatementPanel();break;
-case 'receiptTrace':el('content').innerHTML='';renderReceiptTracePanel();break;
+case 'receiptTrace':openSpendingReport();break;
 }
 
 if(loadErrors.length){
@@ -616,7 +616,7 @@ el('content').innerHTML=`
 <p>Всего поступило во все кассы</p>
 <button type="button" class="light" onclick="showPage('cash')">Открыть остатки касс</button>
 <button type="button" class="light" onclick="openCashFlowReport()">Отчёт о движении денег</button>
-<button type="button" class="light" onclick="openReceiptTrace()">Разбивка по поступлениям</button>
+<button type="button" class="light" onclick="openSpendingReport()">Отчёт по тратам</button>
 </section>
 <div class="cards">
 ${cashDepartmentLinks.map(departmentCashCard).join('')}
@@ -5498,210 +5498,9 @@ return true;
 });
 }
 
-function buildReceiptTrace(data){
-const groups=new Map();
-const receipts=new Map();
-const issues=new Map();
-const accountLabels=new Map(data.accounts.map(a=>[String(a.id),a.name]));
-const cents=value=>Math.round(n(value)*100);
-const queue=id=>{
-const key=String(id);
-if(!groups.has(key))groups.set(key,[]);
-return groups.get(key);
-};
-const put=(list,receipt,amount)=>{
-if(amount>0)list.push({receipt,amount});
-};
-const take=(list,amount)=>{
-const portions=[];
-while(amount>0&&list.length){
-const first=list[0];
-const part=Math.min(first.amount,amount);
-portions.push({receipt:first.receipt,amount:part});
-first.amount-=part;
-amount-=part;
-if(!first.amount)list.shift();
-}
-if(amount>0)portions.push({receipt:null,amount});
-return portions;
-};
-for(const account of data.accounts)put(queue(account.id),null,cents(account.opening_balance));
-
-const events=[
-...data.operations.map(o=>({date:o.operation_date,created:o.created_at,rank:o.operation_type==='income'?0:o.cash_role==='bank_fee'?3:2,row:o})),
-...data.transfers.map(t=>({date:t.transfer_date,created:t.created_at,rank:1,row:t}))
-].sort((a,b)=>String(a.date??'').localeCompare(String(b.date??''))||
-String(a.created??'').localeCompare(String(b.created??''))||
-a.rank-b.rank||String(a.row.id).localeCompare(String(b.row.id),'en',{numeric:true}));
-
-const note=(receipt,event,amount,kind,from,to)=>{
-if(receipt)receipt.entries.push({
-date:event.date,amount,kind,from,to,
-project:event.row.project_id,
-description:event.row.description||event.row.comment||''
-});
-};
-for(const event of events){
-const o=event.row;
-const transfer=event.rank===1;
-const amount=cents(transfer?o.amount:o.paid_amount);
-if(amount<=0)continue;
-if(transfer){
-if(o.from_account_id==null||o.to_account_id==null)continue;
-for(const part of take(queue(o.from_account_id),amount)){
-put(queue(o.to_account_id),part.receipt,part.amount);
-note(part.receipt,event,part.amount,'Перевод',accountLabels.get(String(o.from_account_id)),accountLabels.get(String(o.to_account_id)));
-}
-continue;
-}
-
-const account=o.cash_account_id;
-const label=accountLabels.get(String(account));
-if(o.cash_role==='advance_expense'||o.cash_role==='advance_return'){
-const issue=issues.get(String(o.cash_source_id));
-if(!issue)continue;
-for(const part of take(issue.parts,amount)){
-if(o.cash_role==='advance_return'&&account!=null){
-put(queue(account),part.receipt,part.amount);
-note(part.receipt,event,part.amount,'Возврат подотчётных денег',issue.person,label);
-}else if(o.cash_role==='advance_expense'&&part.receipt){
-part.receipt.spent+=part.amount;
-note(part.receipt,event,part.amount,'Расход по отчёту',issue.person,'');
-}else if(part.receipt){
-part.receipt.unlocated+=part.amount;
-note(part.receipt,event,part.amount,'Возврат без указания кассы',issue.person,'');
-}
-}
-continue;
-}
-
-if(o.operation_type==='income'){
-const receipt={id:String(o.id),date:event.date,amount,account:label,person:o.partner_name,
-description:o.description,entries:[],spent:0,deposits:0,unlocated:0,cash:[],advances:[]};
-receipts.set(receipt.id,receipt);
-const exchangeFee=cents(o.exchange_fee_amount);
-if(exchangeFee>0){
-receipt.spent=exchangeFee;
-note(receipt,event,exchangeFee,'Комиссия за обмен валюты',label,'');
-}
-if(account!=null)put(queue(account),receipt,amount-exchangeFee);
-else receipt.unlocated=amount-exchangeFee;
-continue;
-}
-if(o.operation_type!=='expense'||account==null)continue;
-const parts=take(queue(account),amount);
-if(o.cash_role==='advance')issues.set(String(o.id),{person:o.partner_name,parts});
-for(const part of parts){
-const receipt=part.receipt;
-if(!receipt)continue;
-if(o.cash_role==='deposit')receipt.deposits+=part.amount;
-else if(o.cash_role!=='advance')receipt.spent+=part.amount;
-note(receipt,event,part.amount,cashMovementLabel(o),label,o.partner_name);
-}
-}
-
-for(const [id,parts] of groups){
-const totals=new Map();
-for(const part of parts){
-if(part.receipt)totals.set(part.receipt,(totals.get(part.receipt)||0)+part.amount);
-}
-for(const [receipt,amount] of totals)receipt.cash.push([accountLabels.get(id),amount]);
-}
-for(const issue of issues.values()){
-const totals=new Map();
-for(const part of issue.parts){
-if(part.receipt)totals.set(part.receipt,(totals.get(part.receipt)||0)+part.amount);
-}
-for(const [receipt,amount] of totals)receipt.advances.push([issue.person,amount]);
-}
-return Array.from(receipts.values()).reverse();
-}
-
-function receiptTraceFilterForm(label,choices,placeholder){
-return `<form class="formgrid" oninput="filterReceiptTrace(this)" onsubmit="event.preventDefault()">
-<div><label>Дата с<input type="date" name="from"></label></div>
-<div><label>Дата по<input type="date" name="to"></label></div>
-<div><label>${esc(label.charAt(0).toLocaleUpperCase('ru')+label.slice(1))}
-<select name="choice"><option value="">Все</option>
-${[...new Set(choices)].sort((a,b)=>a.localeCompare(b,'ru')).map(value=>
-`<option value="${esc(value)}">${esc(value)}</option>`).join('')}
-</select></label></div>
-<div><label>Поиск<input type="search" name="query" placeholder="${esc(placeholder)}"></label></div>
-<div class="actions full">
-<button type="button" class="light" onclick="this.form.reset();filterReceiptTrace(this.form)">Сбросить</button>
-<span class="muted" data-trace-count role="status"></span>
-</div>
-</form>`;
-}
-
-function filterReceiptTrace(form){
-const get=name=>form.elements.namedItem(name).value.trim();
-const from=get('from'),to=get('to'),choice=get('choice');
-const normalize=value=>value.toLocaleLowerCase('ru').replace(/\s/g,'').replace(/,/g,'.');
-const query=normalize(get('query'));
-const scope=form.closest('[data-trace-scope]')??el('receipt-trace-content');
-const rows=scope.querySelectorAll(scope.id==='receipt-trace-content'?':scope > [data-trace-row]':'tr[data-trace-row]');
-let count=0;
-for(const row of rows){
-const data=row.dataset;
-row.hidden=Boolean((from&&data.date<from)||(to&&data.date>to)||
-(choice&&data.choice!==choice)||!normalize(data.search).includes(query));
-if(!row.hidden)count++;
-}
-scope.querySelector(':scope > [data-trace-empty]').hidden=count!==0;
-form.querySelector('[data-trace-count]').textContent='Показано: '+count+' из '+rows.length;
-}
-
-function renderReceiptTracePanel(){
-el('content').insertAdjacentHTML('afterbegin',`
-<section class="panel" id="receipt-trace-panel" tabindex="-1">
-<h3>Как использовано каждое поступление</h3>
-<p class="muted">Справочная разбивка. В каждой кассе сначала учитываются самые ранние поступления. Операции без кассового счёта нельзя надёжно привязать к поступлению.</p>
-<div id="receipt-trace-filters"></div>
-<div id="receipt-trace-content"></div>
-</section>`);
-const traced=buildReceiptTrace({accounts,transfers,operations:[...operations.filter(o=>!o.purchase_batch_id),...cashEntries.filter(o=>o.dollar_movement_id==null),...bankFeeOperations(),...dollarExchangeOperations().filter(o=>o.cash_role==='dollar_exchange')]});
-const readable=value=>money(value/100);
-el('receipt-trace-filters').innerHTML=traced.length?receiptTraceFilterForm(
-'касса поступления',traced.map(r=>r.account||'Касса не указана'),'Поиск по сумме, плательщику и описанию'
-):'';
-el('receipt-trace-content').innerHTML=traced.map(receipt=>{
-const stored=receipt.cash.reduce((total,[,amount])=>total+amount,0);
-const pending=receipt.advances.reduce((total,[,amount])=>total+amount,0);
-return `<details class="panel" data-trace-row data-date="${esc(receipt.date)}"
-data-choice="${esc(receipt.account||'Касса не указана')}"
-data-search="${esc([receipt.person,receipt.description,receipt.account,readable(receipt.amount)].join(' '))}">
-<summary><strong>${readable(receipt.amount)}</strong> · ${esc(receipt.date)} ·
-${esc(receipt.person||receipt.description||'Поступление')} · ${esc(receipt.account||'Касса не указана')}</summary>
-<p>В кассах <strong>${readable(stored)}</strong> · Потрачено <strong>${readable(receipt.spent)}</strong> ·
-Под отчётом <strong>${readable(pending)}</strong> · Выдано депозитом <strong>${readable(receipt.deposits)}</strong>
-${receipt.unlocated?` · Без указанной кассы <strong>${readable(receipt.unlocated)}</strong>`:''}</p>
-${receipt.cash.length||receipt.advances.length?`<ul>${[
-...receipt.cash.map(([name,amount])=>[name,amount]),
-...receipt.advances.map(([name,amount])=>['Под отчётом: '+(name||'—'),amount])
-].map(([name,amount])=>`<li>${esc(name||'—')} — ${readable(amount)}</li>`).join('')}</ul>`:''}
-${receipt.entries.length?`<div data-trace-scope>
-${receiptTraceFilterForm('вид операции',receipt.entries.map(e=>e.kind),'Поиск по объекту, кассе, описанию и сумме')}
-<div class="table-wrap"><table>
-<thead><tr><th>Дата</th><th>Операция</th><th>Объект</th><th>Описание</th><th>Откуда</th><th>Куда / кому</th><th>Сумма</th></tr></thead>
-<tbody>${receipt.entries.map(e=>`<tr data-trace-row data-date="${esc(e.date)}"
-data-choice="${esc(e.kind)}" data-search="${esc([projectName(e.project),e.description,e.from,e.to,readable(e.amount)].join(' '))}"><td>${esc(e.date)}</td><td>${esc(e.kind)}</td>
-<td>${esc(projectName(e.project))}</td><td>${esc(e.description)}</td><td>${esc(e.from||'—')}</td>
-<td>${esc(e.to||'—')}</td><td>${readable(e.amount)}</td></tr>`).join('')}</tbody>
-</table></div>
-<p class="muted" data-trace-empty hidden>По этим фильтрам операций нет.</p>
-</div>`:'<p>По этому поступлению пока нет связанных расходов или переводов.</p>'}
-</details>`;
-}).join('')||'<p>Нет поступлений.</p>';
-if(traced.length)el('receipt-trace-content').insertAdjacentHTML('beforeend',
-'<p class="muted" data-trace-empty hidden>По этим фильтрам поступлений нет.</p>');
-}
-
-function openReceiptTrace(){
-showPage('receiptTrace');
-const panel=el('receipt-trace-panel');
-panel.focus({preventScroll:true});
-panel.scrollIntoView({block:'start'});
+function openSpendingReport(){
+showPage('reports');
+previewStatement('cashflow',{mode:'expense'});
 }
 
 function renderStatementPanel(){
@@ -5718,6 +5517,7 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 <p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
 <div class="actions">
 <button class="gold" id="cash-flow-export" onclick="previewStatement('cashflow')">Движение денег</button>
+<button class="gold" onclick="previewStatement('cashflow',{mode:'expense'})">Отчёт по тратам</button>
 <button class="gold" onclick="previewStatement('dollars')">Движение USD</button>
 <button class="gold" onclick="previewStatement('deposits')">Депозиты</button>
 <button class="gold" onclick="previewStatement('office')">Расходы офиса</button>
@@ -5737,7 +5537,10 @@ el('cash-flow-export').focus({preventScroll:true});
 el('cash-flow-reports').scrollIntoView({block:'start'});
 }
 
-function cashFlowStatement(from,to,incomeOnly=false){
+function cashFlowStatement(from,to,mode='all'){
+const incomeOnly=mode==='income';
+const expenseOnly=mode==='expense';
+const filtered=incomeOnly||expenseOnly;
 const {opening,rows}=companyCash();
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const movements=[];
@@ -5747,7 +5550,7 @@ const date=operation.operation_date||'';
 const income=operation.operation_type==='income';
 const amount=n(operation.paid_amount);
 if(from&&date&&date<from)before+=income?amount:-amount;
-if(!inPeriod(date)||(incomeOnly&&!income))continue;
+if(!inPeriod(date)||(incomeOnly&&!income)||(expenseOnly&&income))continue;
 const account=operation.cash_account_id==null?'Касса не указана':accountName(operation.cash_account_id);
 const row=reportRow([
 date,cashMovementLabel(operation),projectName(operation.project_id),
@@ -5755,9 +5558,9 @@ operation.partner_name,operation.description,
 income?'':account,income?account:'',
 income?amount:0,income?0:amount,0
 ],operation);
-movements.push(incomeOnly?reportRow([row[0],row[1],row[2],row[3],row[4],row[6],row[7]],operation):row);
+movements.push(filtered?reportRow([row[0],row[1],row[2],row[3],row[4],income?row[6]:row[5],amount],operation):row);
 }
-for(const transfer of incomeOnly?[]:transfers){
+for(const transfer of filtered?[]:transfers){
 if(!inPeriod(transfer.transfer_date||''))continue;
 movements.push(reportRow([
 transfer.transfer_date,'Перевод между кассами','','',transfer.comment,
@@ -5765,16 +5568,16 @@ accountName(transfer.from_account_id),accountName(transfer.to_account_id),0,0,n(
 ],transfer,'transfer'));
 }
 movements.sort((a,b)=>String(a[0]??'').localeCompare(String(b[0]??'')));
-const [received,spent,moved]=(incomeOnly?[6]:[7,8,9]).map(i=>round(movements.reduce((total,row)=>total+row[i],0)));
-if(incomeOnly){
+const [received,spent,moved]=(filtered?[6]:[7,8,9]).map(i=>round(movements.reduce((total,row)=>total+row[i],0)));
+if(filtered){
 return {
-title:'Поступления',
-headings:['Дата','Операция','Объект','От кого','Описание','В кассу','Приход, AZN'],
+title:incomeOnly?'Поступления':'Отчёт по тратам',
+headings:['Дата','Операция','Объект',incomeOnly?'От кого':'Кому','Описание',incomeOnly?'В кассу':'Из кассы',incomeOnly?'Приход, AZN':'Расход, AZN'],
 rows:movements,
 totals:['Итого','','','','','',received],
 summary:[
 ['Показатель','Сумма, AZN'],
-['Всего поступило',received],
+[incomeOnly?'Всего поступило':'Всего списано',received],
 ['Период с',from||'Без ограничения'],
 ['Период по',to||'Без ограничения']
 ]
@@ -5900,7 +5703,7 @@ totals:['Итого по объектам',...values([...rowsByProject.values()]
 };
 }
 
-function statementData(kind,from,to,unpaidOnly=false,incomeOnly=false){
+function statementData(kind,from,to,unpaidOnly=false,cashMode='all'){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
 const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.operation_date))
@@ -5909,7 +5712,7 @@ const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.
 switch(kind){
 case 'suppliers':return supplierStatement(from,to,val('statement-supplier'));
 case 'projects':return projectStatement(from,to);
-case 'cashflow':return cashFlowStatement(from,to,incomeOnly);
+case 'cashflow':return cashFlowStatement(from,to,cashMode);
 case 'dollars':return dollarCashStatement(from,to);
 case 'deposits':{
 const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
@@ -6053,7 +5856,11 @@ panel.tabIndex=-1;
 const title=filename.replace(/\.xlsx$/i,'').replaceAll('_',' ');
 panel.innerHTML=`<h3>${esc(title)}</h3>
 <div class="actions"><button type="button" class="gold" data-download-report>Скачать Excel</button>
-${officeFilter?`<button type="button" class="light" data-office-unpaid>${officeFilter.unpaidOnly?'Показать все расходы офиса':'Есть остаток к оплате'}</button>`:''}${cashFilter?`<button type="button" class="light" data-cash-income>${cashFilter.incomeOnly?'Все движения':'Только поступления'}</button>`:''}</div>
+${officeFilter?`<button type="button" class="light" data-office-unpaid>${officeFilter.unpaidOnly?'Показать все расходы офиса':'Есть остаток к оплате'}</button>`:''}${cashFilter?`<label>Показать <select data-cash-mode>
+<option value="all" ${cashFilter.mode==='all'?'selected':''}>Все движения</option>
+<option value="income" ${cashFilter.mode==='income'?'selected':''}>Только поступления</option>
+<option value="expense" ${cashFilter.mode==='expense'?'selected':''}>Только траты</option>
+</select></label>`:''}</div>
 ${officeFilter?.empty?'<p class="muted">За выбранный период расходов с остатком к оплате нет.</p>':''}
 ${workbook.SheetNames.map((name,index)=>{
 const sheet=workbook.Sheets[name];
@@ -6078,8 +5885,8 @@ panel.querySelector('[data-download-report]').addEventListener('click',()=>XLSX.
 if(officeFilter)panel.querySelector('[data-office-unpaid]').addEventListener('click',()=>
 previewStatement('office',{from:officeFilter.from,to:officeFilter.to,unpaidOnly:!officeFilter.unpaidOnly}));
 
-if(cashFilter)panel.querySelector('[data-cash-income]').addEventListener('click',()=>
-previewStatement('cashflow',{from:cashFilter.from,to:cashFilter.to,incomeOnly:!cashFilter.incomeOnly}));
+if(cashFilter)panel.querySelector('[data-cash-mode]').addEventListener('change',event=>
+previewStatement('cashflow',{from:cashFilter.from,to:cashFilter.to,mode:event.target.value}));
 
 el('content').appendChild(panel);
 panel.focus({preventScroll:true});
@@ -6121,8 +5928,8 @@ notify('Не удалось загрузить экспорт Excel. Обнов�
 return;
 }
 
-const incomeOnly=kind==='cashflow'&&Boolean(options.incomeOnly);
-const statement=statementData(kind,from,to,unpaidOnly,incomeOnly);
+const mode=options.mode??'all';
+const statement=statementData(kind,from,to,unpaidOnly,mode);
 if(!statement)return;
 if(!statement.rows.length&&!statement.summary&&!(kind==='office'&&unpaidOnly)){
 notify('За выбранный период записей нет');
@@ -6137,7 +5944,7 @@ if(statement.supplierProjectPayments)addExcelSheet(workbook,'Оплаты по �
 const period=from||to?'_'+(from||'начало')+'_'+(to||'конец'):'_все';
 showReportPreview(workbook,statement.title.replaceAll(' ','_')+period+'.xlsx',
 kind==='office'?{from,to,unpaidOnly,empty:!statement.rows.length}:null,
-kind==='cashflow'?{from,to,incomeOnly}:null);
+kind==='cashflow'?{from,to,mode}:null);
 }
 
 function renderReports(){
