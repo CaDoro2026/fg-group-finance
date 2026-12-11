@@ -7138,7 +7138,6 @@ const rows=group.rows.filter(operation=>!fgRows.has(operation));
 return {...group,rows,total:sum(rows,'client_amount')};
 });
 const clientExpenses=clientGroups.flatMap(group=>group.rows);
-const clientSummary=summary([...clientExpenses,...r.incomes]);
 const fgTotal=sum([...fgRows],'client_amount');
 return {
 clientGroups,
@@ -7148,9 +7147,7 @@ totals:{
 total:sum(clientExpenses,'client_amount'),
 spent:clientGroups[0].total,
 waiting:clientGroups[1].total,
-clientBalance:round(r.received-clientGroups[0].total-fgTotal),
-balance:clientSummary.clientDebt,
-advance:clientSummary.clientAdvance
+clientBalance:round(r.received-clientGroups[0].total-fgTotal)
 }
 };
 }
