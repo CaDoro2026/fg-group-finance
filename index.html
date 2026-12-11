@@ -6971,14 +6971,14 @@ title:selection.project
 
 }
 
-function clientTotals(r){
+function clientTotals(r,forPrint=false){
 
 return [
 
 ['Получено от заказчика',
 r.received],
 
-['Потрачено по ценам заказчика',
+[forPrint?'Потрачено':'Потрачено по ценам заказчика',
 r.spent],
 
 ['Остаток заказчика',
@@ -7131,7 +7131,7 @@ w.document.write(`
 
 <meta charset="UTF-8">
 
-<title>Отчёт для заказчика</title>
+<title>Отчёт</title>
 
 <style>
 
@@ -7227,7 +7227,7 @@ print-color-adjust:exact;
 
 <h1>FG GROUP</h1>
 
-<h2>Отчёт для заказчика</h2>
+<h2>Отчёт</h2>
 
 <p>
 Объект: <b>${esc(r.title)}</b>
@@ -7261,7 +7261,7 @@ ${r.missing?`
 
 <tbody>
 
-${clientTotals(r).map((t,i)=>`
+${clientTotals(r,true).map((t,i)=>`
 
 <tr style="
 background:${i===3?'#ffe2e2':
