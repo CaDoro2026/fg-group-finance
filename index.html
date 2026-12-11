@@ -6568,6 +6568,17 @@ table-layout:fixed;
 .internal-summary tbody{break-inside:avoid}
 .internal-summary th,.internal-summary td{padding:5px 7px}
 .internal-summary td{white-space:nowrap;font-weight:bold;font-variant-numeric:tabular-nums}
+.internal-summary tbody:nth-of-type(1) th{background:#dbeafb}
+.internal-summary tbody:nth-of-type(1) td{background:#f0f6ff}
+.internal-summary tbody:nth-of-type(2) th{background:#ddefe3}
+.internal-summary tbody:nth-of-type(2) td{background:#f0f8f2}
+.internal-summary tbody:nth-of-type(2) th:first-child{background:#ffebbb}
+.internal-summary tbody:nth-of-type(2) td:first-child{background:#fff6df}
+.internal-summary tbody:nth-of-type(3) th{background:#e8e1f4}
+.internal-summary tbody:nth-of-type(3) td{background:#f6f2fb}
+.internal-summary td.negative{color:#a51d1d}
+.internal-summary .empty{background:white!important}
+
 
 .planned td{
 background:#ffe2e2;
@@ -6652,8 +6663,8 @@ ${internal?`
 <table class="internal-summary">
 ${internal.grid.map(group=>`
 <tbody>
-<tr>${group.map(([label])=>`<th scope="col">${esc(label)}</th>`).join('')}</tr>
-<tr>${group.map(([,value])=>`<td>${typeof value==='number'?money(value):esc(value)}</td>`).join('')}</tr>
+<tr>${group.map(([label])=>`<th scope="col" class="${label?'':'empty'}">${esc(label)}</th>`).join('')}</tr>
+<tr>${group.map(([label,value])=>`<td class="${!label?'empty':value<0?'negative':''}">${typeof value==='number'?money(value):esc(value)}</td>`).join('')}</tr>
 </tbody>`).join('')}
 </table>`:`<table class="summary">
 
