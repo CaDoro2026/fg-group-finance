@@ -56,6 +56,10 @@ th,td{padding:12px 10px;border-bottom:1px solid var(--border);text-align:left;fo
 th{background:#f5f7fa;color:#65758b}
 .green{color:var(--green)}
 .red{color:var(--red)}
+#report-preview .cashflow-income{color:#17663f;font-weight:700}
+#report-preview .cashflow-expense{color:#a5222d}
+#report-preview .cashflow-transfer{color:#194d99}
+
 .hidden{display:none!important}
 .notice{padding:12px;background:#fff4d9;border-radius:8px;margin:12px 0}
 .error{background:#fdecec;color:#a83232}
@@ -5875,6 +5879,11 @@ ${workbook.SheetNames.map((name,index)=>{
 const sheet=workbook.Sheets[name];
 const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',raw:false,blankrows:true});
 const [first,...rest]=rows;
+const cashColors=cashFilter?{
+'Приход, AZN':'cashflow-income',
+'Расход, AZN':'cashflow-expense',
+'Внутренний перевод, AZN':'cashflow-transfer'
+}:{};
 const links=reportSheetTargets.get(sheet);
 const showLinks=links?.some(Boolean);
 return `<details class="panel" ${index===0?'open':''}>
@@ -5882,7 +5891,11 @@ return `<details class="panel" ${index===0?'open':''}>
 ${first?`<div class="table-wrap"><table>
 <thead><tr>${first.map(cell=>`<th scope="col">${esc(cell)}</th>`).join('')}
 ${showLinks?'<th scope="col">Действие</th>':''}</tr></thead>
-<tbody>${rest.map((row,rowIndex)=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}
+<tbody>${rest.map((row,rowIndex)=>`<tr>${row.map((cell,columnIndex)=>{
+const color=cashColors[first[columnIndex]];
+const value=color&&sheet[XLSX.utils.encode_cell({r:rowIndex+1,c:columnIndex})]?.v;
+return `<td${typeof value==='number'&&value!==0?` class="${color}"`:''}>${esc(cell)}</td>`;
+}).join('')}
 ${showLinks?`<td>${links[rowIndex+1]?`<button type="button" class="project-link"
 data-source-kind="${esc(links[rowIndex+1].kind)}" data-source-id="${esc(links[rowIndex+1].id)}"
 onclick="openReportSource(this)">Открыть запись</button>`:''}</td>`:''}
