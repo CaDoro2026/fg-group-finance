@@ -123,6 +123,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <button data-page="dashboard" onclick="showPage('dashboard')">Главная панель</button>
 <button data-page="inventory" onclick="showPage('inventory')">Склад</button>
 <button data-page="purchases" onclick="showPage('purchases')">Закупки</button>
+<button data-page="documentJournal" onclick="showPage('documentJournal')">Номера документов</button>
 <button data-page="tasks" onclick="showPage('tasks')">Задания <span id="open-task-count" class="open-task-count" hidden></span></button>
 <button data-page="people" onclick="showPage('people')">Люди</button>
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
@@ -427,6 +428,7 @@ renderPage();
 }
 
 const pageNames={
+documentJournal:'Номера документов',
 tasks:'Задания',
 people:'Люди',
 dashboard:'Главная панель',
@@ -506,6 +508,7 @@ else renderProjectDetail();
 break;
 case 'people':
 case 'tasks':renderTeamPage();break;
+case 'documentJournal':renderDocumentJournal();break;
 case 'operations':renderOperations();break;
 case 'purchases':renderPurchases();break;
 case 'inventory':renderInventory();break;
@@ -3798,6 +3801,70 @@ if(request===openTaskCountRequest)badge.hidden=true;
 window.addEventListener('focus',()=>{
 if(!el('app').classList.contains('hidden'))void updateOpenTaskCount();
 });
+
+async function loadDocumentJournal(form,before=null){
+const panel=form.closest('section');
+const output=panel.querySelector('[data-journal-results]');
+const owner=receiptAccess;
+const number=form.elements.namedItem('number').value.trim().replace(/^FG-J-/i,'');
+if(number&&!/^[0-9]{1,18}$/.test(number)){
+output.textContent='Введите номер документа, например FG-J-000001.';
+return;
+}
+output.textContent='Загрузка…';
+try{
+let request;
+if(owner){
+request=db.from('fng_action_log')
+.select('id,happened_at,actor_email,source_table,project_id,action,details')
+.order('id',{ascending:false}).limit(50);
+if(before)request=request.lt('id',before);
+if(number)request=request.eq('id',number);
+const actor=form.elements.namedItem('actor').value.trim().toLowerCase();
+if(actor)request=request.eq('actor_email',actor);
+}else{
+request=db.rpc('fng_document_numbers',{p_before:before,p_number:number||null});
+}
+const {data,error}=await request;
+if(error)throw error;
+if(!panel.isConnected)return;
+const sections={
+financial_operations:'Доходы и расходы',cash_accounts:'Кассы',fund_transfers:'Переводы',
+dollar_movements:'Касса USD',projects:'Объекты',project_budgets:'Бюджеты',
+project_inventory_movements:'Склад',categories:'Категории',suppliers:'Поставщики',
+customers:'Заказчики',operation_documents:'Чеки и накладные',documents:'Документы',
+fng_employees:'Люди',fng_tasks:'Задания'
+};
+const dates=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Baku',dateStyle:'short',timeStyle:'short'});
+output.innerHTML=data.length?`
+<div class="table-wrap"><table>
+<thead><tr><th>Номер документа</th><th>Дата и время</th><th>Раздел</th><th>Действие</th>
+${owner?'<th>Сотрудник</th><th>Объект</th><th>Подробности</th>':''}</tr></thead>
+<tbody>${data.map(entry=>`<tr><td>FG-J-${esc(String(entry.id).padStart(6,'0'))}</td>
+<td>${esc(dates.format(new Date(entry.happened_at)))}</td><td>${esc(sections[entry.source_table]||entry.source_table)}</td>
+<td>${esc(entry.action)}</td>${owner?`<td>${esc(entry.actor_email||'—')}</td>
+<td>${esc(projectName(entry.project_id))}</td><td>${esc(entry.details||'—')}</td>`:''}</tr>`).join('')}</tbody></table></div>
+${data.length===50&&!number?'<button type="button" class="light" data-journal-next>Более ранние записи</button>':''}
+`:'<p>Записей пока нет.</p>';
+output.querySelector('[data-journal-next]')?.addEventListener('click',()=>loadDocumentJournal(form,data.at(-1).id));
+}catch(error){
+if(panel.isConnected)output.textContent='Не удалось загрузить журнал: '+error.message;
+}
+}
+
+function renderDocumentJournal(){
+el('pageTitle').textContent=receiptAccess?'Журнал действий':'Номера документов';
+el('content').innerHTML=`
+<section class="panel">
+<form id="document-journal-filters" class="formgrid" onsubmit="event.preventDefault();loadDocumentJournal(this)">
+<div><label>Номер документа<input name="number" placeholder="FG-J-000001"></label></div>
+${receiptAccess?'<div><label>Email сотрудника<input type="email" name="actor"></label></div>':''}
+<div class="actions"><button class="gold">Показать</button></div>
+</form>
+<div data-journal-results role="region" aria-label="Список действий"></div>
+</section>`;
+void loadDocumentJournal(el('document-journal-filters'));
+}
 
 async function renderTeamPage(){
 const page=currentPage;
