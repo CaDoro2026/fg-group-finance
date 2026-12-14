@@ -1210,7 +1210,7 @@ const button=form.querySelector('button[type="submit"]');
 form.dataset.requestId??=crypto.randomUUID();
 button.disabled=true;
 try{
-const {error}=await db.rpc('pay_supplier_opening_debt',{
+const {error}=await postSupplierPayment('pay_supplier_opening_debt',{
 p_batch:form.dataset.openingBatch,p_date:form.elements.namedItem('date').value,
 p_account:form.elements.namedItem('account').value,p_projects:allocations,p_request:form.dataset.requestId
 });
@@ -1316,7 +1316,7 @@ button.dataset.purchaseBatch=batch;
 button.disabled=true;
 try{
 const {error}=mode==='paid'
-?await db.rpc('create_paid_purchase',{
+?await postSupplierPayment('create_paid_purchase',{
 p_batch:batch,p_supplier:supplier,p_invoice_date:date,p_number:number||null,
 p_payment_date:paymentDate,p_account:account,p_items:rows
 })
@@ -1534,6 +1534,12 @@ shares.slice(0,leftover).forEach(share=>share.cents++);
 shares.forEach(share=>inputs[share.index].value=(share.cents/100).toFixed(2));
 }
 
+async function postSupplierPayment(name, fields){
+const access=await db.rpc('fng_selnur_restricted');
+if(access.error&&access.error.code!=='PGRST202')return access;
+return db.rpc(access.data===true?'fng_staff_'+name:name,fields);
+}
+
 async function savePurchasePayment(form){
 const allocations=Object.fromEntries(Array.from(form.querySelectorAll('[data-allocation]'))
 .filter(input=>n(input.value)>0).map(input=>[input.dataset.allocation,round(n(input.value))]));
@@ -1549,9 +1555,9 @@ p_allocations:allocations};
 const dollars=form.dataset.currency==='USD';
 if(dollars)form.dataset.requestId??=crypto.randomUUID();
 const {error}=dollars
-?await db.rpc('pay_purchase_in_dollars',{...fields,p_request:form.dataset.requestId,
+?await postSupplierPayment('pay_purchase_in_dollars',{...fields,p_request:form.dataset.requestId,
 p_usd:form.elements.namedItem('usd').value,p_rate:form.elements.namedItem('rate').value})
-:await db.rpc('pay_project_purchase',{...fields,p_account:form.elements.namedItem('account').value});
+:await postSupplierPayment('pay_project_purchase',{...fields,p_account:form.elements.namedItem('account').value});
 if(error)throw error;
 await refresh();
 notify('Оплата сохранена');
