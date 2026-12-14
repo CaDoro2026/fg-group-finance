@@ -112,6 +112,8 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <button data-page="dashboard" onclick="showPage('dashboard')">Главная панель</button>
 <button data-page="inventory" onclick="showPage('inventory')">Склад</button>
 <button data-page="purchases" onclick="showPage('purchases')">Закупки</button>
+<button data-page="tasks" onclick="showPage('tasks')">Задания</button>
+<button data-page="people" onclick="showPage('people')">Люди</button>
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
 <button data-page="operations" onclick="showPage('operations')">Доходы и расходы</button>
 <button data-page="dollar" onclick="showPage('dollar')">Касса USD</button>
@@ -408,6 +410,8 @@ renderPage();
 }
 
 const pageNames={
+tasks:'Задания',
+people:'Люди',
 dashboard:'Главная панель',
 projects:'Объекты / проекты',
 purchases:'Закупки',
@@ -482,6 +486,8 @@ if(activeProject===null)
 renderProjects();
 else renderProjectDetail();
 break;
+case 'people':
+case 'tasks':renderTeamPage();break;
 case 'operations':renderOperations();break;
 case 'purchases':renderPurchases();break;
 case 'inventory':renderInventory();break;
@@ -3746,6 +3752,95 @@ dollar_exchange:'Обмен USD → AZN'
 
 function cashPersonKey(name){
 return String(name??'').trim().toLocaleLowerCase('ru');
+}
+
+async function renderTeamPage(){
+const page=currentPage;
+el('content').innerHTML='<section class="panel" id="team-directory" role="region" aria-label="Рабочий план">Загрузка…</section>';
+const panel=el('team-directory');
+try{
+const [employees,tasks]=await Promise.all([
+db.from('fng_employees').select('id,name,job_title').order('name'),
+page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,status,accepted_at,completed_at').order('due_date'):null
+]);
+if(!panel.isConnected)return;
+if(employees.error||tasks?.error)throw employees.error||tasks.error;
+const people=employees.data;
+if(page==='people'){
+panel.innerHTML=`
+<h3>Сотрудники</h3>
+<form class="formgrid" onsubmit="event.preventDefault();saveTeamEntry(this,'people')">
+<div><label>Имя или ФИО<input name="name" required maxlength="120"></label></div>
+<div><label>Должность<input name="job_title" maxlength="120"></label></div>
+<div class="actions"><button class="gold">Добавить сотрудника</button></div>
+</form>
+<div class="table-wrap"><table><thead><tr><th>Сотрудник</th><th>Должность</th></tr></thead>
+<tbody>${people.map(person=>`<tr><td>${esc(person.name)}</td><td>${esc(person.job_title||'—')}</td></tr>`).join('')
+||'<tr><td colspan="2">Сотрудников пока нет</td></tr>'}</tbody></table></div>`;
+return;
+}
+
+const names=new Map(people.map(person=>[person.id,person.name]));
+const statuses={planned:'Запланировано',accepted:'Принято',done:'Выполнено'};
+panel.innerHTML=`
+<h3>Рабочий план</h3>
+<form class="formgrid" onsubmit="event.preventDefault();saveTeamEntry(this,'tasks')">
+<div class="full"><label>Что сделать или купить<input name="title" required maxlength="200"></label></div>
+<div><label>Объект<select name="project_id"><option value="">Без объекта</option>
+${projects.map(project=>`<option value="${esc(project.id)}">${esc(project.name)}</option>`).join('')}</select></label></div>
+<div><label>У кого купить<input name="supplier" list="team-task-suppliers" maxlength="160"></label>
+<datalist id="team-task-suppliers">${suppliers.filter(s=>!s.is_cash_recipient).map(s=>`<option value="${esc(s.name)}"></option>`).join('')}</datalist></div>
+<div><label>Ответственный<select name="employee_id" required><option value="">Выберите сотрудника</option>
+${people.map(person=>`<option value="${esc(person.id)}">${esc(person.name)}</option>`).join('')}</select></label></div>
+<div><label>Срок<input name="due_date" type="date" required></label></div>
+<div class="actions"><button class="gold" ${people.length?'':'disabled'}>Добавить задание</button>
+${people.length?'':'<button type="button" class="light" onclick="showPage(\'people\')">Добавить сотрудника</button>'}</div>
+</form>
+<div class="table-wrap"><table><thead><tr>
+<th>Что сделать или купить</th><th>Объект</th><th>У кого купить</th><th>Ответственный</th><th>Срок</th><th>Статус</th><th>Действие</th>
+</tr></thead><tbody>${tasks.data.map(task=>`<tr>
+<td>${esc(task.title)}</td><td>${esc(projectName(task.project_id))}</td><td>${esc(task.supplier||'—')}</td>
+<td>${esc(names.get(task.employee_id)||'—')}</td><td>${esc(task.due_date)}</td>
+<td>${statuses[task.status]}</td>
+<td>${task.status==='done'?'—':`<button type="button" class="light" data-id="${esc(task.id)}"
+data-status="${task.status==='planned'?'accepted':'done'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':'Выполнено'}</button>`}</td>
+</tr>`).join('')||'<tr><td colspan="7">Заданий пока нет</td></tr>'}</tbody></table></div>`;
+}catch(error){
+if(panel.isConnected)panel.textContent='Не удалось загрузить раздел: '+error.message;
+}
+}
+
+async function saveTeamEntry(form,page){
+const data=Object.fromEntries(new FormData(form));
+for(const key of Object.keys(data))data[key]=data[key].trim();
+if(page==='tasks'){
+if(!data.title)return;
+data.project_id=data.project_id||null;
+}else if(!data.name)return;
+const button=form.querySelector('button[type="submit"], button.gold');
+button.disabled=true;
+try{
+const {error}=await db.from(page==='people'?'fng_employees':'fng_tasks').insert(data);
+if(error)throw error;
+if(form.isConnected)await renderTeamPage();
+}catch(error){
+if(form.isConnected)notify(error.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+async function advanceTeamTask(button){
+button.disabled=true;
+try{
+const {error}=await db.rpc('fng_advance_task',{p_task:button.dataset.id,p_status:button.dataset.status});
+if(error)throw error;
+if(button.isConnected)await renderTeamPage();
+}catch(error){
+if(button.isConnected)notify(error.message,'error');
+}finally{
+button.disabled=false;
+}
 }
 
 function cashPeople(){
