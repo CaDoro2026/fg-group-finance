@@ -3767,9 +3767,10 @@ const page=currentPage;
 el('content').innerHTML='<section class="panel" id="team-directory" role="region" aria-label="Рабочий план">Загрузка…</section>';
 const panel=el('team-directory');
 try{
-const [employees,tasks]=await Promise.all([
+const [employees,tasks,management]=await Promise.all([
 db.from('fng_employees').select('id,name,job_title').order('name'),
-page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at').order('due_date'):null
+page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at').order('due_date'):null,
+page==='tasks'?db.rpc('fng_can_manage_tasks'):null
 ]);
 if(!panel.isConnected)return;
 if(employees.error||tasks?.error)throw employees.error||tasks.error;
@@ -3788,13 +3789,14 @@ panel.innerHTML=`
 return;
 }
 
+const canManage=management?.data===true&&!management.error;
 const names=new Map(people.map(person=>[person.id,person.name]));
 const statuses={planned:'Запланировано',accepted:'Принято',delayed:'Задерживается',done:'Выполнено'};
 const priorities={normal:'Обычный',high:'Высокий',urgent:'Срочный'};
 const todayInBaku=operationEntryDate(new Date());
 panel.innerHTML=`
 <h3>Рабочий план</h3>
-<form class="formgrid" onsubmit="event.preventDefault();saveTeamEntry(this,'tasks')">
+<form class="formgrid" id="team-task-form" onsubmit="event.preventDefault();saveTeamEntry(this,'tasks')">
 <div class="full"><label>Что сделать или купить<input name="title" required maxlength="200"></label></div>
 <div><label>Объект<select name="project_id"><option value="">Без объекта</option>
 ${projects.map(project=>`<option value="${esc(project.id)}">${esc(project.name)}</option>`).join('')}</select></label></div>
@@ -3804,7 +3806,8 @@ ${projects.map(project=>`<option value="${esc(project.id)}">${esc(project.name)}
 ${people.map(person=>`<option value="${esc(person.id)}">${esc(person.name)}</option>`).join('')}</select></label></div>
 <div><label>Срок<input name="due_date" type="date" required></label></div>
 <div><label>Приоритет<select name="priority">${Object.entries(priorities).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label></div>
-<div class="actions"><button class="gold" ${people.length?'':'disabled'}>Добавить задание</button>
+<div class="actions"><button class="gold" data-task-submit ${people.length?'':'disabled'}>Добавить задание</button>
+<button type="button" class="light" data-task-cancel hidden>Отменить редактирование</button>
 ${people.length?'':'<button type="button" class="light" onclick="showPage(\'people\')">Добавить сотрудника</button>'}</div>
 </form>
 <div class="actions"><label>Срок <select onchange="filterTeamTasks(this)">
@@ -3822,9 +3825,38 @@ ${task.status==='delayed'&&task.delay_reason?`<div>${esc(task.delay_reason)}</di
 <td>${task.status==='done'?'—':`<button type="button" class="light" data-id="${esc(task.id)}"
 data-status="${task.status==='accepted'?'done':'accepted'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':task.status==='delayed'?'Возобновить':'Выполнено'}</button>`}
 ${task.status==='accepted'?`<button type="button" class="light" data-id="${esc(task.id)}"
-data-due="${esc(task.due_date)}" onclick="delayTeamTask(this)">Задерживается</button>`:''}</td>
+data-due="${esc(task.due_date)}" onclick="delayTeamTask(this)">Задерживается</button>`:''}
+${canManage?`<button type="button" class="light" data-edit-task="${esc(task.id)}">Изменить</button>
+<button type="button" class="danger" data-delete-task="${esc(task.id)}">Удалить</button>`:''}</td>
 </tr>`).join('')}
 <tr id="team-tasks-empty" ${tasks.data.length?'hidden':''}><td colspan="8">Нет заданий по выбранному сроку</td></tr></tbody></table></div>`;
+if(canManage){
+const form=panel.querySelector('#team-task-form');
+const submit=form.querySelector('[data-task-submit]');
+const cancel=form.querySelector('[data-task-cancel]');
+cancel.addEventListener('click',()=>{
+form.reset();
+delete form.dataset.taskId;
+submit.textContent='Добавить задание';
+cancel.hidden=true;
+});
+const tasksById=new Map(tasks.data.map(task=>[task.id,task]));
+for(const button of panel.querySelectorAll('[data-edit-task]')){
+button.addEventListener('click',()=>{
+const task=tasksById.get(button.dataset.editTask);
+for(const field of ['title','project_id','supplier','employee_id','due_date','priority']){
+form.elements.namedItem(field).value=task[field]??'';
+}
+form.dataset.taskId=task.id;
+submit.textContent='Сохранить изменения';
+cancel.hidden=false;
+form.elements.namedItem('title').focus();
+});
+}
+for(const button of panel.querySelectorAll('[data-delete-task]')){
+button.addEventListener('click',()=>deleteTeamTask(button,tasksById.get(button.dataset.deleteTask)));
+}
+}
 }catch(error){
 if(panel.isConnected)panel.textContent='Не удалось загрузить раздел: '+error.message;
 }
@@ -3840,11 +3872,29 @@ data.project_id=data.project_id||null;
 const button=form.querySelector('button[type="submit"], button.gold');
 button.disabled=true;
 try{
-const {error}=await db.from(page==='people'?'fng_employees':'fng_tasks').insert(data);
+const result=page==='tasks'&&form.dataset.taskId
+?await db.rpc('fng_edit_task',{p_task:form.dataset.taskId,p_fields:data})
+:await db.from(page==='people'?'fng_employees':'fng_tasks').insert(data);
+const {error}=result;
 if(error)throw error;
 if(form.isConnected)await renderTeamPage();
 }catch(error){
 if(form.isConnected)notify(error.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+
+async function deleteTeamTask(button,task){
+if(!confirm('Удалить задание «'+task.title+'»?'))return;
+button.disabled=true;
+try{
+const {error}=await db.rpc('fng_delete_task',{p_task:task.id});
+if(error)throw error;
+if(button.isConnected)await renderTeamPage();
+}catch(error){
+if(button.isConnected)notify(error.message,'error');
 }finally{
 button.disabled=false;
 }
