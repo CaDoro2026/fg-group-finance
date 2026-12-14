@@ -4074,11 +4074,39 @@ return o.cash_transfer_label||(o.purchase_is_payment?'Оплата счёта п
 (o.operation_type==='income'?'Поступление':'Оплата расхода');
 }
 
+function cashExpenseCategory(operation){
+if(operation.operation_type!=='expense'||operation.cash_transfer_label||
+(operation.cash_role&&!operation.purchase_is_payment))return '';
+const known=operation.category_id==null?'—':categoryName(operation.category_id);
+const text=(known==='—'?operation.description:known)||'';
+if(/обед|nahar/i.test(text))return 'Обед';
+if(/маркет|market/i.test(text))return 'Маркет';
+if(/хоз[.\s-]*(?:товар|нужд)|хозяйственн[а-яё]+\s+товар|товар[ыа]?\s+для\s+офиса/i.test(text))return 'Товары для офиса';
+if(/такси|taxi|taksi/i.test(text))return 'Такси';
+if(/транспорт|transport|nəqliyyat/i.test(text))return 'Транспорт';
+return known==='—'?'Без категории':known;
+}
+
+function cashMonthlyExpenses(data){
+const months=new Map();
+for(const [date,,,category,,,amount] of data){
+if(!category||amount>=0)continue;
+const month=date?date.slice(0,7):'Без даты';
+if(!months.has(month))months.set(month,new Map());
+const groups=months.get(month);
+groups.set(category,(groups.get(category)??0)-amount);
+}
+return [...months].sort(([a],[b])=>a.localeCompare(b)).flatMap(([month,groups])=>
+[...groups].sort(([a],[b])=>a.localeCompare(b,'ru')).map(([category,amount])=>
+[month,category,round(amount)]));
+}
+
 function filterCashBreakdown(){
 const dateFrom=val('cash-date-from');
 const dateTo=val('cash-date-to');
 const project=val('cash-filter-project');
 const operation=val('cash-filter-operation');
+const category=val('cash-filter-category');
 const description=val('cash-filter-description').trim().toLocaleLowerCase('ru');
 const amountFrom=val('cash-amount-from').replace(/\s/g,'').replace('−','-').replace(',','.');
 const amountTo=val('cash-amount-to').replace(/\s/g,'').replace('−','-').replace(',','.');
@@ -4093,9 +4121,10 @@ const rows=el('cash-filter-rows').querySelectorAll('[data-cash-movement]');
 let count=0;
 for(const row of rows){
 const {date,project:projectId,operation:kind,amount}=row.dataset;
-const text=row.cells[3].textContent.toLocaleLowerCase('ru');
+const text=row.cells[4].textContent.toLocaleLowerCase('ru');
 const matches=(!dateFrom||date>=dateFrom)&&(!dateTo||date<=dateTo)&&
 (!project||project==='project:'+projectId)&&(!operation||operation===kind)&&
+(!category||row.dataset.category===category)&&
 text.includes(description)&&(!amountFrom||Number(amount)>=Number(amountFrom))&&
 (!amountTo||Number(amount)<=Number(amountTo));
 row.hidden=!matches;
@@ -4119,11 +4148,11 @@ if(!filterCashBreakdown())return;
 
 const table=el('cash-filter-rows');
 const data=[...table.querySelectorAll('[data-cash-movement]:not([hidden])')].map(row=>[
-...Array.from(row.cells).slice(0,5).map(cell=>cell.textContent.trim()),
+...Array.from(row.cells).slice(0,6).map(cell=>cell.textContent.trim()),
 Number(row.dataset.amount)
 ]);
-const received=round(data.reduce((total,row)=>total+Math.max(0,row[5]),0));
-const paid=round(data.reduce((total,row)=>total+Math.max(0,-row[5]),0));
+const received=round(data.reduce((total,row)=>total+Math.max(0,row[6]),0));
+const paid=round(data.reduce((total,row)=>total+Math.max(0,-row[6]),0));
 const scope=el('cash-breakdown').dataset;
 const totals=[
 ['Показатель','Сумма, AZN'],
@@ -4142,10 +4171,14 @@ totals.push([],['Дата с',val('cash-date-from')||'Без ограничен�
 
 const workbook=XLSX.utils.book_new();
 addExcelSheet(workbook,'Операции',[
-['Дата','Объект','Операция','Описание','Кассовый счёт','Движение денег, AZN'],
+['Дата','Объект','Операция','Категория','Описание','Кассовый счёт','Движение денег, AZN'],
 ...data
 ]);
 addExcelSheet(workbook,'Итоги',totals);
+addExcelSheet(workbook,'Расходы по месяцам',[
+['Месяц','Категория','Оплачено, AZN'],
+...cashMonthlyExpenses(data)
+]);
 XLSX.writeFile(workbook,'Кассы и остатки — '+today()+'.xlsx');
 }
 
@@ -4183,6 +4216,7 @@ const {opening,received,paid,total,rows,accounts:matched,databaseTotal}=departme
 rows.sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
 const projectsInCash=new Map(rows.map(o=>[String(o.project_id??''),projectName(o.project_id)]));
 const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.localeCompare(b,'ru'));
+const expenseCategories=[...new Set(rows.map(cashExpenseCategory).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
 const openingRows=(matched??accounts).filter(a=>n(a.opening_balance)!==0);
 return `
 <section class="panel" id="cash-breakdown" tabindex="-1"
@@ -4214,6 +4248,10 @@ ${[...projectsInCash].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,name])
 <select id="cash-filter-operation"><option value="">Все операции</option>
 ${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
 </select></div>
+<div><label for="cash-filter-category">Категория расхода</label>
+<select id="cash-filter-category"><option value="">Все категории</option>
+${expenseCategories.map(category=>`<option value="${esc(category)}">${esc(category)}</option>`).join('')}
+</select></div>
 <div class="full"><label for="cash-filter-description">Описание</label>
 <input type="search" id="cash-filter-description" placeholder="Поиск по описанию"></div>
 <div><label for="cash-amount-from">Сумма от, AZN</label>
@@ -4228,17 +4266,18 @@ ${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
 </form>
 <div class="table-wrap">
 <table>
-<thead><tr><th>Дата</th><th>Объект</th><th>Операция</th><th>Описание</th><th>Кассовый счёт</th><th>Движение денег</th></tr></thead>
+<thead><tr><th>Дата</th><th>Объект</th><th>Операция</th><th>Категория</th><th>Описание</th><th>Кассовый счёт</th><th>Движение денег</th></tr></thead>
 <tbody id="cash-filter-rows">
 ${rows.map(o=>{
 const income=o.operation_type==='income';
 const amount=income?n(o.paid_amount):-n(o.paid_amount);
 return `<tr data-cash-movement data-date="${esc(o.operation_date)}"
 data-project="${esc(o.project_id??'')}" data-operation="${esc(cashMovementLabel(o))}"
-data-amount="${amount}">
+data-category="${esc(cashExpenseCategory(o))}" data-amount="${amount}">
 <td>${esc(o.operation_date)}</td>
 <td>${esc(projectName(o.project_id))}</td>
 <td>${cashMovementLabel(o)}</td>
+<td>${esc(cashExpenseCategory(o))}</td>
 <td>${o.cash_role?esc(o.partner_name)+' · ':''}${esc(o.description)}</td>
 <td>${esc(accountName(o.cash_account_id))}</td>
 <td class="${amount<0?'red':'green'}">${amount>0?'+':''}${money(amount)}</td>
