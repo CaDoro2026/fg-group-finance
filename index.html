@@ -97,6 +97,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 .task-overdue td{background:#fff1f1}
 #app .open-task-count{display:inline-block;margin-inline-start:6px;padding:2px 7px;border-radius:12px;background:#ffe5ad;color:#512900;font-weight:700;font-size:12px}
 #app .open-task-count[hidden]{display:none}
+#app.limited-staff [data-management-only]{display:none!important}
 </style>
 </head>
 <body>
@@ -372,7 +373,13 @@ readTable('dollar_movements')
 ]);
 cashEntries=operations.filter(o=>o.purchase_is_payment||(o.cash_role&&o.cash_role!=='advance_expense'));
 operations=operations.filter(o=>!o.purchase_is_payment&&(!o.cash_role||o.cash_role==='advance_expense'));
-const {data}=await db.auth.getUser();
+const [{data},staffAccess]=await Promise.all([
+db.auth.getUser(),
+db.rpc('fng_selnur_restricted')
+]);
+const isLimitedStaff=staffAccess.data===true||
+data?.user?.email?.trim().toLowerCase()==='selnur.quliyev@gmail.com';
+el('app').classList.toggle('limited-staff',Boolean(isLimitedStaff));
 receiptAccess=data?.user?.id===
 '683748b7-a4f5-45c4-8b59-a81ddc8d2e93';
 }
@@ -836,7 +843,7 @@ return `<details class="panel" data-stock-location="${esc(key)}" ${items.length?
  · ${priced.length===items.length?'Стоимость остатков: '+money(value)
 :priced.length?'Стоимость по указанным ценам: '+money(value):'Стоимость не определена'}</summary>
 ${project?`<div class="actions"><button type="button" class="light"
-data-project-id="${esc(project.id)}" onclick="setWarehouseArchived(this.dataset.projectId,true,this)">Убрать склад</button></div>`:''}
+data-project-id="${esc(project.id)}" data-management-only onclick="setWarehouseArchived(this.dataset.projectId,true,this)">Убрать склад</button></div>`:''}
 <div class="table-wrap"><table>
 <thead><tr><th>Товар</th><th>Ед.</th><th>Остаток</th><th>Средняя цена за ед., AZN</th><th>Стоимость остатка, AZN</th></tr></thead>
 <tbody>${items.slice().sort((a,b)=>a.product.localeCompare(b.product,'ru')).map(o=>`<tr data-stock-product="${esc(o.product)}">
@@ -868,7 +875,7 @@ ${[...warehouseBalanceGroups(stock)].map(([key,group])=>warehouseBalanceTable(ke
 <p id="stock-empty" class="muted" hidden>Нет товаров по этому фильтру.</p>
 ${archived.length?`<details class="panel"><summary>Скрытые склады (${archived.length})</summary>
 <ul>${archived.map(p=>`<li>${esc(p.name)} <button type="button" class="light" data-project-id="${esc(p.id)}"
-onclick="setWarehouseArchived(this.dataset.projectId,false,this)">Восстановить</button></li>`).join('')}</ul></details>`:''}
+data-management-only onclick="setWarehouseArchived(this.dataset.projectId,false,this)">Восстановить</button></li>`).join('')}</ul></details>`:''}
 </section>
 <section class="panel">
 <h3>Движение товара</h3>
@@ -1102,7 +1109,7 @@ ${schedule.length?`<div class="table-wrap"><table>
 <td class="${o.remaining>0&&o.date<today()?'red':''}">${money(o.remaining)}</td></tr>`).join('')}</tbody></table></div>`
 :'<p class="muted">График пока не указан.</p>'}
 <div class="actions"><button class="light" data-batch="${esc(key)}"
-onclick="openPurchasePaymentPlan(this)">Редактировать график</button></div>
+data-management-only onclick="openPurchasePaymentPlan(this)">Редактировать график</button></div>
 <div data-plan-form></div>
 ${history.length?`<h4>Фактические оплаты</h4><ul>${history.map(o=>`<li>${esc(o.operation_date)} ·
 ${esc(dollarPaymentLabel(o))} · ${money(o.paid_amount)}</li>`).join('')}</ul>`:''}
@@ -1732,12 +1739,12 @@ ${rows.map(o=>`
 <td>${documentButtons(o.id)}</td>
 <td>
 <button class="light"
-onclick="editOperation(${Number(o.id)})">
+data-management-only onclick="editOperation(${Number(o.id)})">
 Изменить
 </button>
 <button class="danger"
 type="button" data-operation-id="${esc(o.id)}"
-onclick="deleteOperation(this)">
+data-management-only onclick="deleteOperation(this)">
 Удалить
 </button>
 </td>
@@ -2794,7 +2801,7 @@ ${o.purchase_batch_id
 ?`<button type="button" class="project-link" data-source-kind="purchase"
 data-source-id="${esc(o.purchase_batch_id)}" onclick="openReportSource(this)">Открыть накладную</button>`
 :`<button type="button" class="project-link" data-operation-id="${esc(o.id)}"
-onclick="editOperation(this.dataset.operationId)">Изменить</button>`}
+data-management-only onclick="editOperation(this.dataset.operationId)">Изменить</button>`}
 </td>`;
 }
 
@@ -2840,7 +2847,7 @@ ${cells}
 <td><div class="expense-row-actions">
 
 <button class="light"
-onclick="editOperation(${Number(o.id)})">
+data-management-only onclick="editOperation(${Number(o.id)})">
 Изменить
 </button>
 
@@ -2852,7 +2859,7 @@ onclick="fgOpenPayment(${Number(o.id)})">
 
 <button class="danger"
 type="button" data-operation-id="${esc(o.id)}"
-onclick="deleteOperation(this)">
+data-management-only onclick="deleteOperation(this)">
 Удалить
 </button>
 
@@ -3361,9 +3368,9 @@ o.operation_type==='expense'
  ${o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
 onclick="openAdvanceFee(this.dataset.advanceId)">Открыть выдачу</button>`:o.cash_role==='exchange_fee'?
 (o.origin_exchange_id==null?`<button class="light" type="button" onclick="showPage('dollar')">Открыть кассу USD</button>`:
-`<button class="light" type="button" onclick="editOperation(${Number(o.origin_exchange_id)})">Открыть поступление</button>`):`
+`<button class="light" type="button" data-management-only onclick="editOperation(${Number(o.origin_exchange_id)})">Открыть поступление</button>`):`
 <button class="light"
-onclick="editOperation(${Number(o.id)})">
+data-management-only onclick="editOperation(${Number(o.id)})">
 Изменить
 </button>
 
@@ -3375,7 +3382,7 @@ onclick="fgOpenPayment(${Number(o.id)})">
 
 <button class="danger"
 type="button" data-operation-id="${esc(o.id)}"
-onclick="deleteOperation(this)">
+data-management-only onclick="deleteOperation(this)">
 Удалить
 </button>
 
@@ -3857,8 +3864,8 @@ ${task.status==='delayed'&&task.delay_reason?`<div>${esc(task.delay_reason)}</di
 data-status="${task.status==='accepted'?'done':'accepted'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':task.status==='delayed'?'Возобновить':'Выполнено'}</button>`}
 ${task.status==='accepted'?`<button type="button" class="light" data-id="${esc(task.id)}"
 data-due="${esc(task.due_date)}" onclick="delayTeamTask(this)">Задерживается</button>`:''}
-${canManage?`<button type="button" class="light" data-edit-task="${esc(task.id)}">Изменить</button>
-<button type="button" class="danger" data-delete-task="${esc(task.id)}">Удалить</button>`:''}</td>
+${canManage?`<button type="button" class="light" data-management-only data-edit-task="${esc(task.id)}">Изменить</button>
+<button type="button" class="danger" data-management-only data-delete-task="${esc(task.id)}">Удалить</button>`:''}</td>
 </tr>`).join('')}
 <tr id="team-tasks-empty" ${tasks.data.length?'hidden':''}><td colspan="8">Нет заданий по выбранному сроку</td></tr></tbody></table></div>`;
 if(canManage){
@@ -4153,9 +4160,9 @@ ${esc(cashRoleLabels[row.cash_role]||'Операция')} · ${esc(projectName(r
 ${esc(row.description||'')} · ${money(row.paid_amount)}</li>`).join('')}</ul>
 </details>`:''}</td>
 <td><button class="light" type="button" data-entry-id="${esc(o.id)}"
-onclick="editCashEntry(this.dataset.entryId)">Редактировать</button>
+data-management-only onclick="editCashEntry(this.dataset.entryId)">Редактировать</button>
 ${linked.length?'':`<button class="danger" type="button" data-entry-id="${esc(o.id)}"
-onclick="deleteCashEntry(this)">Удалить</button>`}</td></tr>`;
+data-management-only onclick="deleteCashEntry(this)">Удалить</button>`}</td></tr>`;
 }).join('')}
 </tbody></table></div></details>`;
 }).join('')}
@@ -4810,8 +4817,8 @@ String(a.transfer_date)
 <td>${money(t.amount)}</td>
 <td>${esc(t.comment)}</td>
 <td>
-<button class="light" data-transfer-id="${esc(t.id)}" onclick="editTransfer(this)">Редактировать</button>
-<button class="danger" data-transfer-id="${esc(t.id)}" onclick="deleteTransfer(this)">Удалить</button>
+<button class="light" data-transfer-id="${esc(t.id)}" data-management-only onclick="editTransfer(this)">Редактировать</button>
+<button class="danger" data-transfer-id="${esc(t.id)}" data-management-only onclick="deleteTransfer(this)">Удалить</button>
 </td>
 </tr>
 
@@ -4955,7 +4962,7 @@ ${money(remaining)}
 </td>
 <td>
 <button class="danger"
-onclick="deleteRecord('project_budgets',${Number(b.id)})">
+data-management-only onclick="deleteRecord('project_budgets',${Number(b.id)})">
 Удалить
 </button>
 </td>
@@ -5084,7 +5091,7 @@ return `
 <td class="red">${money(s.supplierDebt)}</td>
 <td>
 <button class="danger"
-onclick="deleteRecord('suppliers',${Number(p.id)})">
+data-management-only onclick="deleteRecord('suppliers',${Number(p.id)})">
 Удалить
 </button>
 </td>
@@ -5128,7 +5135,7 @@ return `
 <td class="green">${money(sum(rows,'paid_amount'))}</td>
 <td>
 <button class="danger"
-onclick="deleteRecord('customers',${Number(p.id)})">
+data-management-only onclick="deleteRecord('customers',${Number(p.id)})">
 Удалить
 </button>
 </td>
@@ -5237,7 +5244,7 @@ return `
 <td>${money(sum(rows,'amount'))}</td>
 <td>
 <button class="danger"
-onclick="deleteRecord('categories',${Number(c.id)})">
+data-management-only onclick="deleteRecord('categories',${Number(c.id)})">
 Удалить
 </button>
 </td>
@@ -5782,7 +5789,7 @@ onclick="downloadDocument(${Number(d.id)})">
 </button>
 
 <button class="danger"
-onclick="deleteDocument(${Number(d.id)})">
+data-management-only onclick="deleteDocument(${Number(d.id)})">
 Удалить
 </button>
 
