@@ -4086,7 +4086,7 @@ const invalidAmount=[amountFrom,amountTo].some(value=>value&&!Number.isFinite(Nu
 const status=el('cash-filter-status');
 if(invalidAmount){
 status.textContent='Введите сумму числом, например −345,00.';
-return;
+return false;
 }
 
 const rows=el('cash-filter-rows').querySelectorAll('[data-cash-movement]');
@@ -4103,6 +4103,50 @@ if(matches)count++;
 }
 el('cash-filter-empty').hidden=count!==0;
 status.textContent='Показано операций: '+count+' из '+rows.length;
+return true;
+}
+
+function exportCashBreakdown(){
+if(typeof XLSX==='undefined'){
+notify('Не удалось загрузить экспорт Excel. Обновите страницу.','error');
+return;
+}
+if(loadErrors.length){
+notify('Данные загружены не полностью. Обновите страницу.','error');
+return;
+}
+if(!filterCashBreakdown())return;
+
+const table=el('cash-filter-rows');
+const data=[...table.querySelectorAll('[data-cash-movement]:not([hidden])')].map(row=>[
+...Array.from(row.cells).slice(0,5).map(cell=>cell.textContent.trim()),
+Number(row.dataset.amount)
+]);
+const received=round(data.reduce((total,row)=>total+Math.max(0,row[5]),0));
+const paid=round(data.reduce((total,row)=>total+Math.max(0,-row[5]),0));
+const scope=el('cash-breakdown').dataset;
+const totals=[
+['Показатель','Сумма, AZN'],
+['Касса',scope.cashScope],
+['Начальный остаток',Number(scope.opening)],
+['Поступления без фильтров',Number(scope.received)],
+['Выбытия без фильтров',Number(scope.paid)],
+['Расчётный остаток без фильтров',Number(scope.total)]
+];
+if(scope.databaseTotal!=='')totals.push(['Остаток по данным базы',Number(scope.databaseTotal)]);
+totals.push([],['Дата с',val('cash-date-from')||'Без ограничения'],
+['Дата по',val('cash-date-to')||'Без ограничения'],
+['Операций по фильтрам',data.length],
+['Поступления по фильтрам',received],['Выбытия по фильтрам',paid],
+['Движение по фильтрам',round(received-paid)]);
+
+const workbook=XLSX.utils.book_new();
+addExcelSheet(workbook,'Операции',[
+['Дата','Объект','Операция','Описание','Кассовый счёт','Движение денег, AZN'],
+...data
+]);
+addExcelSheet(workbook,'Итоги',totals);
+XLSX.writeFile(workbook,'Кассы и остатки — '+today()+'.xlsx');
 }
 
 function departmentCashDetails(department,rows){
@@ -4141,7 +4185,10 @@ const projectsInCash=new Map(rows.map(o=>[String(o.project_id??''),projectName(o
 const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.localeCompare(b,'ru'));
 const openingRows=(matched??accounts).filter(a=>n(a.opening_balance)!==0);
 return `
-<section class="panel" id="cash-breakdown" tabindex="-1">
+<section class="panel" id="cash-breakdown" tabindex="-1"
+data-cash-scope="${esc(department||'Все кассы')}" data-opening="${opening}"
+data-received="${received}" data-paid="${paid}" data-total="${total}"
+data-database-total="${databaseTotal??''}">
 <h3>${department?'Разбивка кассы '+esc(department):'Расшифровка общего остатка денег'}</h3>
 ${department?`<div class="actions"><button class="light" onclick="openCashBreakdown(event)">Все кассы</button></div>`:''}
 <p>Начальный остаток ${money(opening)} + поступления ${money(received)} −
@@ -4175,7 +4222,8 @@ ${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
 <input type="text" inputmode="decimal" id="cash-amount-to"></div>
 </div>
 <p class="muted">Для расхода укажите сумму со знаком минус.</p>
-<div class="actions"><button type="button" class="light" onclick="el('cash-filters').reset();filterCashBreakdown()">Сбросить фильтры</button></div>
+<div class="actions"><button type="button" class="light" onclick="el('cash-filters').reset();filterCashBreakdown()">Сбросить фильтры</button>
+<button type="button" class="gold" onclick="exportCashBreakdown()">Скачать Excel</button></div>
 <p id="cash-filter-status" class="muted" role="status">Показано операций: ${rows.length} из ${rows.length}</p>
 </form>
 <div class="table-wrap">
