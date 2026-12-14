@@ -3365,6 +3365,7 @@ onclick="deleteOperation(this)">
 <tr id="operation-list-empty" ${rows.length?'hidden':''}><td colspan="12">Нет операций по выбранным фильтрам</td></tr>
 
 </tbody>
+<tfoot id="operation-list-totals" style="background:#edf1f6;font-weight:700" hidden></tfoot>
 
 </table>
 </div>
@@ -3408,9 +3409,11 @@ const amount=filter('amount').replace(/\s/g,'').replace(',','.');
 const paid=filter('paid').replace(/\s/g,'').replace(',','.');
 const status=el('operation-list-status');
 const exportButton=el('operation-list-export');
+const footer=el('operation-list-totals');
 if([amount,paid].some(value=>value&&!Number.isFinite(Number(value)))){
 status.textContent='Введите сумму числом, например 646,00.';
 exportButton.disabled=true;
+footer.hidden=true;
 return;
 }
 const textFilters=[['description',5],['partner',6],['status',9]]
@@ -3435,8 +3438,14 @@ if(matches)matched.push(row);
 }
 el('operation-list-empty').hidden=matched.length!==0;
 exportButton.disabled=matched.length===0;
+const totals=operationListTotals(matched);
+footer.hidden=!totals.length;
+footer.innerHTML=totals.map(total=>`
+<tr><th scope="row" colspan="7">Итого — ${total.label.toLocaleLowerCase('ru')}</th>
+<td>${money(total.amount)}</td><td>${money(total.paid)}</td><td colspan="3"></td></tr>
+`).join('');
 status.textContent='Операций: '+matched.length+' из '+rows.length+
-operationListTotals(matched).map(total=>
+totals.map(total=>
 ` · ${total.label}: ${money(total.amount)} · ${total.paidLabel}: ${money(total.paid)}`).join('');
 }
 
