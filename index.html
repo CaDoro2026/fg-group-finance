@@ -87,6 +87,10 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 .sidebar,.actions,button,#message{display:none!important}
 .main{margin:0;padding:0}
 }
+.task-status{display:inline-block;padding:4px 9px;border-radius:5px;font-weight:700;white-space:nowrap}
+.task-status-planned{background:#fff0d8;color:#854300}
+.task-status-accepted{background:#e5efff;color:#204f9b}
+.task-status-done{background:#e2f4e8;color:#1d6642}
 </style>
 </head>
 <body>
@@ -3801,7 +3805,7 @@ ${people.length?'':'<button type="button" class="light" onclick="showPage(\'peop
 </tr></thead><tbody>${tasks.data.map(task=>`<tr>
 <td>${esc(task.title)}</td><td>${esc(projectName(task.project_id))}</td><td>${esc(task.supplier||'—')}</td>
 <td>${esc(names.get(task.employee_id)||'—')}</td><td>${esc(task.due_date)}</td>
-<td>${statuses[task.status]}</td>
+<td><span class="task-status task-status-${esc(task.status)}">${statuses[task.status]}</span></td>
 <td>${task.status==='done'?'—':`<button type="button" class="light" data-id="${esc(task.id)}"
 data-status="${task.status==='planned'?'accepted':'done'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':'Выполнено'}</button>`}</td>
 </tr>`).join('')||'<tr><td colspan="7">Заданий пока нет</td></tr>'}</tbody></table></div>`;
