@@ -95,6 +95,8 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 .task-priority-high{background:#fff0d8;color:#854300}
 .task-priority-normal{background:#edf1f5;color:#42556a}
 .task-overdue td{background:#fff1f1}
+#app .open-task-count{display:inline-block;margin-inline-start:6px;padding:2px 7px;border-radius:12px;background:#ffe5ad;color:#512900;font-weight:700;font-size:12px}
+#app .open-task-count[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -120,7 +122,7 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 <button data-page="dashboard" onclick="showPage('dashboard')">Главная панель</button>
 <button data-page="inventory" onclick="showPage('inventory')">Склад</button>
 <button data-page="purchases" onclick="showPage('purchases')">Закупки</button>
-<button data-page="tasks" onclick="showPage('tasks')">Задания</button>
+<button data-page="tasks" onclick="showPage('tasks')">Задания <span id="open-task-count" class="open-task-count" hidden></span></button>
 <button data-page="people" onclick="showPage('people')">Люди</button>
 <button data-page="projects" onclick="activeProject=null;showPage('projects')">Объекты / проекты</button>
 <button data-page="operations" onclick="showPage('operations')">Доходы и расходы</button>
@@ -484,6 +486,7 @@ renderPage();
 }
 
 function renderPage(){
+if(currentPage!=='tasks')void updateOpenTaskCount();
 el('pageTitle').textContent=
 pageNames[currentPage]||'FG GROUP';
 
@@ -3762,8 +3765,30 @@ function cashPersonKey(name){
 return String(name??'').trim().toLocaleLowerCase('ru');
 }
 
+let openTaskCountRequest=0;
+
+async function updateOpenTaskCount(){
+const request=++openTaskCountRequest;
+const badge=el('open-task-count');
+try{
+const {count,error}=await db.from('fng_tasks')
+.select('id',{count:'exact',head:true}).neq('status','done');
+if(request!==openTaskCountRequest)return;
+badge.hidden=Boolean(error)||!(count>0);
+badge.textContent=badge.hidden?'':String(count);
+badge.setAttribute('aria-label',badge.hidden?'':'Невыполненных заданий: '+count);
+}catch{
+if(request===openTaskCountRequest)badge.hidden=true;
+}
+}
+
+window.addEventListener('focus',()=>{
+if(!el('app').classList.contains('hidden'))void updateOpenTaskCount();
+});
+
 async function renderTeamPage(){
 const page=currentPage;
+if(page==='tasks')void updateOpenTaskCount();
 el('content').innerHTML='<section class="panel" id="team-directory" role="region" aria-label="Рабочий план">Загрузка…</section>';
 const panel=el('team-directory');
 try{
