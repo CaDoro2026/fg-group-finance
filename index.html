@@ -91,6 +91,10 @@ hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 .task-status-planned{background:#fff0d8;color:#854300}
 .task-status-accepted{background:#e5efff;color:#204f9b}
 .task-status-done{background:#e2f4e8;color:#1d6642}
+.task-status-delayed,.task-priority-urgent{background:#fde4e5;color:#98232c}
+.task-priority-high{background:#fff0d8;color:#854300}
+.task-priority-normal{background:#edf1f5;color:#42556a}
+.task-overdue td{background:#fff1f1}
 </style>
 </head>
 <body>
@@ -3765,7 +3769,7 @@ const panel=el('team-directory');
 try{
 const [employees,tasks]=await Promise.all([
 db.from('fng_employees').select('id,name,job_title').order('name'),
-page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,status,accepted_at,completed_at').order('due_date'):null
+page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at').order('due_date'):null
 ]);
 if(!panel.isConnected)return;
 if(employees.error||tasks?.error)throw employees.error||tasks.error;
@@ -3785,7 +3789,9 @@ return;
 }
 
 const names=new Map(people.map(person=>[person.id,person.name]));
-const statuses={planned:'Запланировано',accepted:'Принято',done:'Выполнено'};
+const statuses={planned:'Запланировано',accepted:'Принято',delayed:'Задерживается',done:'Выполнено'};
+const priorities={normal:'Обычный',high:'Высокий',urgent:'Срочный'};
+const todayInBaku=operationEntryDate(new Date());
 panel.innerHTML=`
 <h3>Рабочий план</h3>
 <form class="formgrid" onsubmit="event.preventDefault();saveTeamEntry(this,'tasks')">
@@ -3797,18 +3803,28 @@ ${projects.map(project=>`<option value="${esc(project.id)}">${esc(project.name)}
 <div><label>Ответственный<select name="employee_id" required><option value="">Выберите сотрудника</option>
 ${people.map(person=>`<option value="${esc(person.id)}">${esc(person.name)}</option>`).join('')}</select></label></div>
 <div><label>Срок<input name="due_date" type="date" required></label></div>
+<div><label>Приоритет<select name="priority">${Object.entries(priorities).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label></div>
 <div class="actions"><button class="gold" ${people.length?'':'disabled'}>Добавить задание</button>
 ${people.length?'':'<button type="button" class="light" onclick="showPage(\'people\')">Добавить сотрудника</button>'}</div>
 </form>
+<div class="actions"><label>Срок <select onchange="filterTeamTasks(this)">
+<option value="">Все задания</option><option value="today">Сегодня</option>
+<option value="tomorrow">Завтра</option><option value="overdue">Просрочено</option>
+</select></label></div>
 <div class="table-wrap"><table><thead><tr>
-<th>Что сделать или купить</th><th>Объект</th><th>У кого купить</th><th>Ответственный</th><th>Срок</th><th>Статус</th><th>Действие</th>
-</tr></thead><tbody>${tasks.data.map(task=>`<tr>
+<th>Что сделать или купить</th><th>Объект</th><th>У кого купить</th><th>Ответственный</th><th>Срок</th><th>Приоритет</th><th>Статус</th><th>Действие</th>
+</tr></thead><tbody>${tasks.data.map(task=>`<tr data-task-due="${esc(task.due_date)}" data-task-status="${esc(task.status)}" class="${task.status!=='done'&&task.due_date<todayInBaku?'task-overdue':''}">
 <td>${esc(task.title)}</td><td>${esc(projectName(task.project_id))}</td><td>${esc(task.supplier||'—')}</td>
 <td>${esc(names.get(task.employee_id)||'—')}</td><td>${esc(task.due_date)}</td>
-<td><span class="task-status task-status-${esc(task.status)}">${statuses[task.status]}</span></td>
+<td><span class="task-status task-priority-${esc(task.priority)}">${priorities[task.priority]}</span></td>
+<td><span class="task-status task-status-${esc(task.status)}">${statuses[task.status]}</span>
+${task.status==='delayed'&&task.delay_reason?`<div>${esc(task.delay_reason)}</div>`:''}</td>
 <td>${task.status==='done'?'—':`<button type="button" class="light" data-id="${esc(task.id)}"
-data-status="${task.status==='planned'?'accepted':'done'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':'Выполнено'}</button>`}</td>
-</tr>`).join('')||'<tr><td colspan="7">Заданий пока нет</td></tr>'}</tbody></table></div>`;
+data-status="${task.status==='accepted'?'done':'accepted'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':task.status==='delayed'?'Возобновить':'Выполнено'}</button>`}
+${task.status==='accepted'?`<button type="button" class="light" data-id="${esc(task.id)}"
+data-due="${esc(task.due_date)}" onclick="delayTeamTask(this)">Задерживается</button>`:''}</td>
+</tr>`).join('')}
+<tr id="team-tasks-empty" ${tasks.data.length?'hidden':''}><td colspan="8">Нет заданий по выбранному сроку</td></tr></tbody></table></div>`;
 }catch(error){
 if(panel.isConnected)panel.textContent='Не удалось загрузить раздел: '+error.message;
 }
@@ -3838,6 +3854,44 @@ async function advanceTeamTask(button){
 button.disabled=true;
 try{
 const {error}=await db.rpc('fng_advance_task',{p_task:button.dataset.id,p_status:button.dataset.status});
+if(error)throw error;
+if(button.isConnected)await renderTeamPage();
+}catch(error){
+if(button.isConnected)notify(error.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
+
+function filterTeamTasks(select){
+const today=new Date(operationEntryDate(new Date())+'T00:00:00Z');
+const tomorrow=new Date(today);
+tomorrow.setUTCDate(today.getUTCDate()+1);
+const date=today.toISOString().slice(0,10);
+let count=0;
+for(const row of el('team-directory').querySelectorAll('[data-task-due]')){
+const {taskDue,taskStatus}=row.dataset;
+row.hidden=select.value==='today'?taskDue!==date:
+select.value==='tomorrow'?taskDue!==tomorrow.toISOString().slice(0,10):
+select.value==='overdue'?(taskDue>=date||taskStatus==='done'):false;
+if(!row.hidden)count++;
+}
+el('team-tasks-empty').hidden=count!==0;
+}
+
+async function delayTeamTask(button){
+const reason=prompt('Причина задержки');
+if(!reason?.trim())return;
+const due=prompt('Новый срок в формате ГГГГ-ММ-ДД',button.dataset.due);
+if(due===null)return;
+if(!/^\d{4}-\d{2}-\d{2}$/.test(due)){
+notify('Укажите дату в формате ГГГГ-ММ-ДД','error');
+return;
+}
+button.disabled=true;
+try{
+const {error}=await db.rpc('fng_delay_task',{p_task:button.dataset.id,p_reason:reason.trim(),p_due:due});
 if(error)throw error;
 if(button.isConnected)await renderTeamPage();
 }catch(error){
