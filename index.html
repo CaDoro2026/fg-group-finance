@@ -4005,7 +4005,7 @@ const panel=el('team-directory');
 try{
 const [employees,tasks,management]=await Promise.all([
 db.from('fng_employees').select('id,name,job_title').order('name'),
-page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at,task_payment_status,task_payment_comment,task_payment_date').order('due_date'):null,
+page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at,task_payment_status,task_payment_comment,task_payment_date,task_payment_payee,task_payment_purpose').order('due_date'):null,
 page==='tasks'?db.rpc('fng_can_manage_tasks'):null
 ]);
 if(!panel.isConnected)return;
@@ -4046,6 +4046,8 @@ ${people.map(person=>`<option value="${esc(person.id)}">${esc(person.name)}</opt
 <div><label>Срок<input name="due_date" type="date" required></label></div>
 <div><label>Приоритет<select name="priority">${Object.entries(priorities).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label></div>
 <div data-new-task-payment><label>Оплата<select name="task_payment_status">${paymentOptions('none')}</select></label></div>
+<div><label>Кому оплатить<input name="task_payment_payee" list="team-task-suppliers" maxlength="160"></label></div>
+<div><label>За что оплатить<input name="task_payment_purpose" maxlength="500"></label></div>
 <div data-new-task-payment><label>Дата оплаты<input type="date" name="task_payment_date"></label></div>
 <div data-new-task-payment><label>Комментарий к оплате<input name="task_payment_comment" maxlength="500"></label></div>
 <div class="actions"><button class="gold" data-task-submit ${people.length?'':'disabled'}>Добавить задание</button>
@@ -4077,6 +4079,8 @@ ${task.completed_at?`<div>Работа выполнена: ${esc(operationEntryD
 <label>Комментарий<input name="payment_comment" maxlength="500" value="${esc(task.task_payment_comment||'')}"></label>
 <button type="submit" class="light">Сохранить</button>
 </form></details>
+<div>${task.task_payment_payee?`Кому оплатить: ${esc(task.task_payment_payee)}`:''}</div>
+<div>${task.task_payment_purpose?`За что оплатить: ${esc(task.task_payment_purpose)}`:''}</div>
 ${task.task_payment_date&&task.task_payment_status!=='none'?`<div>${task.task_payment_status==='paid'?'Дата оплаты':'Срок оплаты'}: ${esc(task.task_payment_date)}</div>`:''}
 ${task.task_payment_status==='unpaid'&&task.task_payment_date&&task.task_payment_date<todayInBaku?
 '<div class="red">Оплата просрочена</div>':''}
@@ -4107,7 +4111,7 @@ const tasksById=new Map(tasks.data.map(task=>[task.id,task]));
 for(const button of panel.querySelectorAll('[data-edit-task]')){
 button.addEventListener('click',()=>{
 const task=tasksById.get(button.dataset.editTask);
-for(const field of ['title','project_id','supplier','employee_id','due_date','priority']){
+for(const field of ['title','project_id','supplier','employee_id','due_date','priority','task_payment_payee','task_payment_purpose']){
 form.elements.namedItem(field).value=task[field]??'';
 }
 form.dataset.taskId=task.id;
