@@ -3474,7 +3474,7 @@ const matches=matchesType&&
 (!project||row.dataset.project===project)&&(!category||row.dataset.category===category)&&
 (!from||date>=from)&&(!to||date<=to)&&
 (!entered||row.dataset.enteredDate===entered)&&
-(!amount||Number(row.dataset.amount)===Number(amount))&&
+(!amount||Number(row.dataset.amount).toFixed(2).startsWith(amount))&&
 (!paid||Number(row.dataset.paid)===Number(paid))&&
 textFilters.every(([query,index])=>row.cells[index].textContent.toLocaleLowerCase('ru').includes(query));
 row.hidden=!matches;
