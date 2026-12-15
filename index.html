@@ -1853,7 +1853,7 @@ ${partnerOptions()}
 
 <div id="advanceSourceField">
 <label for="opAdvance">Источник оплаты расхода</label>
-<select id="opAdvance" onchange="syncCashAccount('opCashAccount')">
+<select id="opAdvance" onchange="syncCashAccount('opCashAccount');calculateOperation()">
 <option value="">Из кассы</option>
 ${cashSourceOptions('advance',true)}
 </select>
@@ -1861,7 +1861,7 @@ ${cashSourceOptions('advance',true)}
 
 <div>
 <label for="opMethod">Способ оплаты</label>
-<select id="opMethod" onchange="syncCashAccount('opCashAccount')">
+<select id="opMethod" onchange="syncCashAccount('opCashAccount');calculateOperation()">
 <option>Наличные</option>
 <option>Банковский перевод</option>
 <option>Карта</option>
@@ -1941,6 +1941,11 @@ oninput="calculateOperation()">
 <input id="opPaid" type="number"
 min="0" step="0.01" value="0"
 oninput="calculateOperation()">
+</div>
+
+<div id="op-card-fee-field" class="hidden">
+<label for="op-card-fee">Комиссия за оплату картой, %</label>
+<input id="op-card-fee" type="number" min="0" max="100" step="0.0001" oninput="calculateOperation()">
 </div>
 
 <div>
@@ -2069,6 +2074,10 @@ function isOfficeExpenseProject(project){
 return projectName(project).trim().toLocaleLowerCase('ru')==='офис';
 }
 
+function operationSupportsCardFee(){
+return val('opType')==='expense'&&val('opMethod')==='Карта'&&!val('opAdvance');
+}
+
 function calculateOperation(){
 const expense=val('opType')==='expense';
 const officeExpense=expense&&isOfficeExpenseProject(currentPage==='projects'?activeProject:val('opProject'));
@@ -2079,6 +2088,9 @@ const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
 const client=n(val('opClient'));
 
+const cardFeeVisible=operationSupportsCardFee();
+el('op-card-fee-field').classList.toggle('hidden',!cardFeeVisible);
+const fee=cardFeeVisible?round(paid*n(val('op-card-fee'))/100):0;
 const target=el('opCalculation');
 if(!target)return;
 
@@ -2094,7 +2106,8 @@ ${val('opClient')===''?'Не определена':money(client-amount)}
 <b class="red">${money(Math.max(0,amount-paid))}</b>
 <br>
 Фактический расход из кассы:
-<b>${money(paid)}</b>
+<b>${money(round(paid+fee))}</b>
+${cardFeeVisible?`<br>Комиссия за оплату картой: <b>${money(fee)}</b>`: ''}
 </div>`;
 }else{
 const fx=usdExchangeValues();
@@ -2148,6 +2161,16 @@ const zeroCostCharge=expense&&!officeExpense&&Boolean(project)&&val('opAmount')!
 amount===0&&client>0&&paid===0;
 const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
 const cashAccount=advance||zeroCostCharge?'':val('opCashAccount');
+const bankFeePercent=operationSupportsCardFee()?Number(val('op-card-fee')):0;
+if(!Number.isFinite(bankFeePercent)||bankFeePercent<0||bankFeePercent>100||
+Math.round(bankFeePercent*10000)/10000!==bankFeePercent){
+showSaveError('Укажите корректный процент комиссии');
+return;
+}
+if(bankFeePercent>0&&(!cashAccount||paid<=0)){
+showSaveError('Для комиссии укажите фактическую оплату и кассовый счёт');
+return;
+}
 if(paid>0&&!advance&&!cashAccount){
 showSaveError('Выберите кассовый счёт для фактической оплаты');
 return;
@@ -2249,6 +2272,7 @@ paid_amount:paid,
 
 payment_method:val('opMethod'),
 cash_account_id:cashAccount||null,
+...(bankFeePercent||old?.bank_fee_percent?{bank_fee_percent:bankFeePercent}:{}),
 
 payment_status:paid===amount
 ?'Оплачено'
@@ -2343,6 +2367,7 @@ el('opClientUnit').value=o.client_unit_price??'';
 el('opAmount').value=o.amount??0;
 el('opClient').value=o.client_amount??'';
 el('opPaid').value=o.paid_amount??0;
+el('op-card-fee').value=o.bank_fee_percent||'';
 el('op-exchange-mode').value=o.exchange_usd_amount!=null?'usd':'azn';
 el('op-usd').value=o.exchange_usd_amount??'';
 el('op-usd-rate').value=o.exchange_usd_rate??'';
@@ -3377,7 +3402,7 @@ ${accounts.map(account=>`<option value="id:${esc(account.id)}">${esc(account.nam
 ${rows.map(o=>`
 
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
-data-entry-id="${esc(o.origin_advance_id??o.origin_exchange_id??o.id)}"
+data-entry-id="${esc(o.origin_advance_id??o.origin_expense_id??o.origin_exchange_id??o.id)}"
 data-cash-role="${esc(o.cash_role??'')}"
 data-cash-movement="${cashIds.has(String(o.id))||o.cash_role==='transfer'}"
 data-destination-cash="${o.destination_account_id==null?'':'id:'+esc(o.destination_account_id)}"
@@ -3428,6 +3453,7 @@ o.cash_role==='advance_expense'?'Под отчёт':o.cash_account_id==null?'К�
 ['loan','deposit'].includes(o.cash_role)?`<button class="light" type="button" onclick="showPage('accountability')">Открыть подотчёт</button>`:
 o.cash_role==='transfer'?'—':o.purchase_is_payment?`<button class="light" type="button" onclick="showPage('purchases')">Закупки</button>`:
 o.cash_role==='dollar_exchange'?`<button class="light" type="button" onclick="showPage('dollar')">Касса USD</button>`:
+o.origin_expense_id!=null?`<button class="light" type="button" data-management-only onclick="editOperation(${Number(o.origin_expense_id)})">Открыть расход</button>`:
 o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
 onclick="openAdvanceFee(this.dataset.advanceId)">Открыть выдачу</button>`:o.cash_role==='exchange_fee'?
 (o.origin_exchange_id==null?`<button class="light" type="button" onclick="showPage('dollar')">Открыть кассу USD</button>`:
@@ -3621,12 +3647,15 @@ XLSX.writeFile(wb,'Операции — '+filename+' — '+today()+'.xlsx');
 }
 
 function bankFeeOperations(){
-return cashEntries.filter(o=>o.cash_role==='advance'&&n(o.bank_fee_amount)>0).map(o=>({
-id:'bank-fee-'+o.id,origin_advance_id:o.id,operation_date:o.operation_date,created_at:o.created_at,
+return [...cashEntries.filter(o=>o.cash_role==='advance'),...operations]
+.filter(o=>o.operation_type==='expense'&&n(o.bank_fee_amount)>0).map(o=>({
+id:'bank-fee-'+o.id,origin_advance_id:o.cash_role==='advance'?o.id:null,
+origin_expense_id:o.cash_role==='advance'?null:o.id,project_id:o.project_id,operation_date:o.operation_date,created_at:o.created_at,
 operation_type:'expense',cash_role:'bank_fee',cash_account_id:o.cash_account_id,
 amount:n(o.bank_fee_amount),paid_amount:n(o.bank_fee_amount),client_amount:0,work_status:'completed',
 partner_name:o.partner_name,
-description:'Комиссия за выдачу под отчёт ('+n(o.bank_fee_percent)+'%) · '+o.partner_name
+description:(o.cash_role==='advance'?'Комиссия за выдачу под отчёт':'Комиссия за оплату картой')+
+' ('+n(o.bank_fee_percent)+'%) · '+(o.cash_role==='advance'?o.partner_name:o.description)
 }));
 }
 
@@ -4541,6 +4570,7 @@ return o.cash_transfer_label||(o.purchase_is_payment?'Оплата счёта п
 }
 
 function cashExpenseCategory(operation){
+if(operation.cash_role==='bank_fee')return cashRoleLabels.bank_fee;
 if(operation.operation_type!=='expense'||operation.cash_transfer_label||
 (operation.cash_role&&!operation.purchase_is_payment))return '';
 const known=operation.category_id==null?'—':categoryName(operation.category_id);
@@ -6462,8 +6492,8 @@ id=operation.purchase_batch_id;
 ['advance','loan','deposit'].includes(operation.cash_role)){
 kind='accountability';
 id=operation.origin_advance_id??operation.cash_source_id??id;
-}else if(operation.origin_exchange_id!=null){
-id=operation.origin_exchange_id;
+}else if(operation.origin_expense_id!=null||operation.origin_exchange_id!=null){
+id=operation.origin_expense_id??operation.origin_exchange_id;
 }else if(String(id).startsWith('dollar-')){
 kind='dollar';
 id=String(id).split('-').at(-1);
