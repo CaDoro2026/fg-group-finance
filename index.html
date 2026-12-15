@@ -4005,7 +4005,7 @@ const panel=el('team-directory');
 try{
 const [employees,tasks,management]=await Promise.all([
 db.from('fng_employees').select('id,name,job_title').order('name'),
-page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at,task_payment_status,task_payment_comment,task_payment_date,task_payment_payee,task_payment_purpose').order('due_date'):null,
+page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at,task_payment_status,task_payment_comment,task_payment_date,task_payment_payee,task_payment_purpose,task_payment_amount').order('due_date'):null,
 page==='tasks'?db.rpc('fng_can_manage_tasks'):null
 ]);
 if(!panel.isConnected)return;
@@ -4048,17 +4048,22 @@ ${people.map(person=>`<option value="${esc(person.id)}">${esc(person.name)}</opt
 <div data-new-task-payment><label>Оплата<select name="task_payment_status">${paymentOptions('none')}</select></label></div>
 <div><label>Кому оплатить<input name="task_payment_payee" list="team-task-suppliers" maxlength="160"></label></div>
 <div><label>За что оплатить<input name="task_payment_purpose" maxlength="500"></label></div>
+<div><label>Сумма к оплате, AZN<input name="task_payment_amount" type="number" min="0.01" max="9999999999.99" step="0.01"></label></div>
 <div data-new-task-payment><label>Дата оплаты<input type="date" name="task_payment_date"></label></div>
 <div data-new-task-payment><label>Комментарий к оплате<input name="task_payment_comment" maxlength="500"></label></div>
 <div class="actions"><button class="gold" data-task-submit ${people.length?'':'disabled'}>Добавить задание</button>
 <button type="button" class="light" data-task-cancel hidden>Отменить редактирование</button>
 ${people.length?'':'<button type="button" class="light" onclick="showPage(\'people\')">Добавить сотрудника</button>'}</div>
 </form>
-<div class="actions"><label>Срок <select onchange="filterTeamTasks(this)">
+<div class="actions"><label>Срок <select id="team-task-due-filter" onchange="filterTeamTasks()">
 <option value="">Все задания</option><option value="today">Сегодня</option>
 <option value="tomorrow">Завтра</option><option value="overdue">Просрочено</option>
 </select></label>
+<label>Оплата <select id="team-task-payment-filter" onchange="filterTeamTasks()">
+<option value="">Все статусы оплаты</option>${paymentOptions('')}
+</select></label>
 <button type="button" class="light" id="copy-team-tasks">Скопировать список выплат</button></div>
+<p id="team-task-payment-total" role="status" hidden></p>
 <div id="team-task-copy-preview" hidden>
 <label for="team-task-copy-text">Список для отправки</label>
 <textarea id="team-task-copy-text" rows="8" readonly></textarea>
@@ -4069,7 +4074,7 @@ ${people.length?'':'<button type="button" class="light" onclick="showPage(\'peop
 const waitingPayment=task.status==='done'&&task.task_payment_status==='unpaid';
 const effectiveStatus=waitingPayment?'waiting-payment':task.status;
 const actionDue=waitingPayment?(task.task_payment_date||''):task.due_date;
-return `<tr data-task-id="${esc(task.id)}" data-task-due="${esc(actionDue)}" data-task-status="${esc(effectiveStatus)}" class="${effectiveStatus!=='done'&&actionDue&&actionDue<todayInBaku?'task-overdue':''}">
+return `<tr data-task-id="${esc(task.id)}" data-task-payment="${esc(task.task_payment_status)}" data-task-amount="${esc(task.task_payment_amount??'')}" data-task-due="${esc(actionDue)}" data-task-status="${esc(effectiveStatus)}" class="${effectiveStatus!=='done'&&actionDue&&actionDue<todayInBaku?'task-overdue':''}">
 <td>${esc(task.title)}</td><td>${esc(projectName(task.project_id))}</td><td>${esc(task.supplier||'—')}</td>
 <td>${esc(names.get(task.employee_id)||'—')}</td><td>${task.status==='delayed'?'Перенесено на ':''}${esc(task.due_date)}</td>
 <td><span class="task-status task-priority-${esc(task.priority)}">${priorities[task.priority]}</span></td>
@@ -4086,6 +4091,7 @@ ${task.completed_at?`<div>Работа выполнена: ${esc(operationEntryD
 </form></details>
 <div>${task.task_payment_payee?`Кому оплатить: ${esc(task.task_payment_payee)}`:''}</div>
 <div>${task.task_payment_purpose?`За что оплатить: ${esc(task.task_payment_purpose)}`:''}</div>
+${task.task_payment_amount!=null?`<div>Сумма: ${money(task.task_payment_amount)}</div>`:''}
 ${task.task_payment_date&&task.task_payment_status!=='none'?`<div>${task.task_payment_status==='paid'?'Дата оплаты':'Срок оплаты'}: ${esc(task.task_payment_date)}</div>`:''}
 ${task.task_payment_status==='unpaid'&&task.task_payment_date&&task.task_payment_date<todayInBaku?
 '<div class="red">Оплата просрочена</div>':''}
@@ -4110,13 +4116,17 @@ return;
 const lines=selected.map((task,index)=>[
 (index+1)+'. Кому оплатить: '+(task.task_payment_payee||task.supplier||'Не указано'),
 'За что: '+(task.task_payment_purpose||task.title),
+'Сумма: '+(task.task_payment_amount==null?'Не указана':money(task.task_payment_amount)),
 task.project_id==null?'':'Объект: '+projectName(task.project_id),
 task.task_payment_date?'Срок оплаты: '+task.task_payment_date.split('-').reverse().join('.'):'',
 task.task_payment_comment?'Комментарий: '+task.task_payment_comment:''
 ].filter(Boolean).join('\n'));
 const preview=panel.querySelector('#team-task-copy-preview');
 const field=panel.querySelector('#team-task-copy-text');
-field.value=['Выплаты к оплате',...lines].join('\n\n');
+const total=round(selected.reduce((sum,task)=>sum+n(task.task_payment_amount),0));
+const missing=selected.filter(task=>task.task_payment_amount==null).length;
+const summary='Итого '+(missing?'по указанным суммам: ':'к оплате: ')+money(total);
+field.value=['Выплаты к оплате',...lines,summary+(missing?' · Без суммы: '+missing:'')].join('\n\n');
 preview.hidden=false;
 try{
 await navigator.clipboard.writeText(field.value);
@@ -4144,7 +4154,7 @@ const tasksById=new Map(tasks.data.map(task=>[task.id,task]));
 for(const button of panel.querySelectorAll('[data-edit-task]')){
 button.addEventListener('click',()=>{
 const task=tasksById.get(button.dataset.editTask);
-for(const field of ['title','project_id','supplier','employee_id','due_date','priority','task_payment_payee','task_payment_purpose']){
+for(const field of ['title','project_id','supplier','employee_id','due_date','priority','task_payment_payee','task_payment_purpose','task_payment_amount']){
 form.elements.namedItem(field).value=task[field]??'';
 }
 form.dataset.taskId=task.id;
@@ -4169,6 +4179,7 @@ for(const key of Object.keys(data))data[key]=data[key].trim();
 if(page==='tasks'){
 if(!data.title)return;
 data.project_id=data.project_id||null;
+data.task_payment_amount=data.task_payment_amount||null;
 if('task_payment_date' in data)data.task_payment_date=data.task_payment_status==='none'?null:data.task_payment_date||null;
 }else if(!data.name)return;
 const button=form.querySelector('button[type="submit"], button.gold');
@@ -4234,20 +4245,33 @@ button.disabled=false;
 }
 
 
-function filterTeamTasks(select){
+function filterTeamTasks(){
+const due=val('team-task-due-filter');
+const payment=val('team-task-payment-filter');
+const summary=el('team-task-payment-total');
+el('team-task-copy-preview').hidden=true;
 const today=new Date(operationEntryDate(new Date())+'T00:00:00Z');
 const tomorrow=new Date(today);
 tomorrow.setUTCDate(today.getUTCDate()+1);
 const date=today.toISOString().slice(0,10);
 let count=0;
+let total=0;
+let missing=0;
 for(const row of el('team-directory').querySelectorAll('[data-task-due]')){
-const {taskDue,taskStatus}=row.dataset;
-row.hidden=select.value==='today'?taskDue!==date:
-select.value==='tomorrow'?taskDue!==tomorrow.toISOString().slice(0,10):
-select.value==='overdue'?(!taskDue||taskDue>=date||taskStatus==='done'):false;
-if(!row.hidden)count++;
+const {taskDue,taskStatus,taskPayment,taskAmount}=row.dataset;
+const matchesDue=due==='today'?taskDue===date:
+due==='tomorrow'?taskDue===tomorrow.toISOString().slice(0,10):
+due==='overdue'?Boolean(taskDue&&taskDue<date&&taskStatus!=='done'):true;
+row.hidden=!matchesDue||Boolean(payment&&taskPayment!==payment);
+if(row.hidden)continue;
+count++;
+if(taskAmount==='')missing++;
+total+=n(taskAmount);
 }
 el('team-tasks-empty').hidden=count!==0;
+summary.hidden=payment!=='unpaid';
+summary.textContent=(missing?'Итого по указанным суммам: ':'Итого к оплате: ')+
+money(round(total))+(missing?' · Без суммы: '+missing:'');
 }
 
 async function delayTeamTask(button){
