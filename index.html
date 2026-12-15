@@ -6020,6 +6020,7 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 <button class="gold" onclick="previewStatement('salary')">Зарплата</button>
 <button class="gold" onclick="previewStatement('officeRent')">Аренда офиса</button>
 <button class="gold" onclick="previewStatement('advances')">Выдачи под отчёт</button>
+<button class="gold" onclick="previewStatement('personMoney')">Деньги по людям</button>
 <button class="gold" onclick="previewStatement('transfers')">Переводы между кассами</button>
 <button class="gold" onclick="previewStatement('suppliers')">По поставщикам</button>
 <button class="gold" onclick="previewStatement('projects')">По объектам</button>
@@ -6199,6 +6200,101 @@ totals:['Итого по объектам',...values([...rowsByProject.values()]
 };
 }
 
+function personMoneyCashSummary(from,to,cash){
+const outflows=new Map();
+let opening=cash.opening;
+let incoming=0;
+let returned=0;
+for(const row of cash.rows){
+const date=row.operation_date||'';
+const amount=n(row.paid_amount);
+const income=row.operation_type==='income';
+if(from&&date<from){
+opening+=income?amount:-amount;
+continue;
+}
+if(to&&date>to)continue;
+if(income){
+incoming+=amount;
+if(row.cash_role==='advance_return')returned+=amount;
+continue;
+}
+const label=row.cash_role==='advance'?'Выдано под отчёт':
+row.cash_role?cashMovementLabel(row):'Прямые расходы и оплаты';
+outflows.set(label,(outflows.get(label)??0)+amount);
+}
+const outgoing=[...outflows.values()].reduce((total,value)=>total+value,0);
+return [
+['Показатель','Сумма, AZN'],
+['Остаток касс на начало',round(opening)],
+['Всего поступило',round(incoming)],
+['В том числе возврат подотчёта',round(returned)],
+...Array.from(outflows,([label,value])=>[label,round(value)]),
+['Всего выбыло',round(outgoing)],
+['Остаток касс на конец',round(opening+incoming-outgoing)],
+[],
+['Период с',from||'Без ограничения'],
+['Период по',to||'Без ограничения']
+];
+}
+
+function personMoneyStatement(from,to){
+const advances=new Map(cashEntries.filter(row=>row.cash_role==='advance')
+.map(row=>[String(row.id),row]));
+const linked=[...operations,...cashEntries].filter(row=>
+(row.cash_role==='advance_expense'||row.cash_role==='advance_return')&&
+advances.has(String(row.cash_source_id)));
+const cash=companyCash();
+const direct=cash.rows.filter(row=>
+row.operation_type==='expense'&&row.cash_role!=='advance'&&
+!['bank_fee','exchange_fee'].includes(row.cash_role));
+const people=new Map();
+const details=[];
+const events=[
+...[...advances.values()].map(row=>({row,person:row.partner_name,column:1})),
+...linked.map(row=>({row,person:advances.get(String(row.cash_source_id)).partner_name,
+column:row.cash_role==='advance_return'?3:2})),
+...direct.map(row=>({row,person:row.partner_name||row.master_name,column:4}))
+];
+for(const {row,person,column} of events){
+const date=row.operation_date||'';
+if(to&&date>to)continue;
+const before=Boolean(from&&date<from);
+if(before&&column===4)continue;
+const amount=n(row.paid_amount);
+if(!amount)continue;
+const name=String(person??'').trim()||'Получатель не указан';
+const key=cashPersonKey(name);
+const totals=people.get(key)??[name,0,0,0,0,0,0];
+const change=column===1?amount:column===4?0:-amount;
+if(before){
+totals[1]+=change;
+}else{
+totals[column+1]+=amount;
+details.push(reportRow([date,name,cashMovementLabel(row),projectName(row.project_id),
+accountName(row.cash_account_id),row.description||'',amount],row));
+}
+totals[6]+=change;
+people.set(key,totals);
+}
+const rows=[...people.values()].filter(row=>row.slice(1).some(value=>round(value)!==0))
+.sort((a,b)=>a[0].localeCompare(b[0],'ru'))
+.map(([name,...amounts])=>[name,...amounts.map(round)]);
+details.sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+return {
+title:'Деньги по людям',
+cashSummary:personMoneyCashSummary(from,to,cash),
+headings:['Получатель','Под отчётом на начало, AZN','Выдано под отчёт, AZN','Расходы по отчёту, AZN',
+'Возвращено, AZN','Прямые оплаты и выплаты, AZN','Остаток под отчётом, AZN'],
+rows,
+totals:['Итого',...[1,2,3,4,5,6].map(column=>round(rows.reduce((total,row)=>total+row[column],0)))],
+details:[
+['Дата','Получатель / подотчётный','Операция','Объект','Касса','Описание','Сумма, AZN'],
+...details
+]
+};
+}
+
 function statementData(kind,from,to,unpaidOnly=false,cashMode='all'){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
@@ -6209,6 +6305,7 @@ switch(kind){
 case 'suppliers':return supplierStatement(from,to,val('statement-supplier'));
 case 'projects':return projectStatement(from,to);
 case 'cashflow':return cashFlowStatement(from,to,cashMode);
+case 'personMoney':return personMoneyStatement(from,to);
 case 'dollars':return dollarCashStatement(from,to);
 case 'deposits':{
 const rows=cashEntries.filter(o=>o.cash_role==='deposit'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
@@ -6437,13 +6534,15 @@ return;
 const mode=options.mode??'all';
 const statement=statementData(kind,from,to,unpaidOnly,mode);
 if(!statement)return;
-if(!statement.rows.length&&!statement.summary&&!(kind==='office'&&unpaidOnly)){
+if(!statement.rows.length&&!statement.summary&&!statement.cashSummary&&!(kind==='office'&&unpaidOnly)){
 notify('За выбранный период записей нет');
 return;
 }
 const workbook=XLSX.utils.book_new();
+if(statement.cashSummary)addExcelSheet(workbook,'Сводка кассы',statement.cashSummary);
 addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
 if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги периода',statement.summary);
+if(statement.details)addExcelSheet(workbook,'Детализация',statement.details);
 if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счетам',statement.supplierPayments);
 if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
 if(statement.supplierProjectPayments)addExcelSheet(workbook,'Оплаты по объектам',statement.supplierProjectPayments);
