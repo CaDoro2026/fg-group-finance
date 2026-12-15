@@ -4069,7 +4069,7 @@ ${people.length?'':'<button type="button" class="light" onclick="showPage(\'peop
 <textarea id="team-task-copy-text" rows="8" readonly></textarea>
 </div>
 <div class="table-wrap"><table><thead><tr>
-<th>Что сделать или купить</th><th>Объект</th><th>У кого купить</th><th>Ответственный</th><th>Срок</th><th>Приоритет</th><th>Статус</th><th>Оплата</th><th>Действие</th>
+<th>Что сделать или купить</th><th>Объект</th><th>У кого купить</th><th>Ответственный</th><th>Срок</th><th>Приоритет</th><th>Статус</th><th>Оплата</th><th>Сумма, AZN</th><th>Действие</th>
 </tr></thead><tbody>${tasks.data.map(task=>{
 const waitingPayment=task.status==='done'&&task.task_payment_status==='unpaid';
 const effectiveStatus=waitingPayment?'waiting-payment':task.status;
@@ -4091,12 +4091,15 @@ ${task.completed_at?`<div>Работа выполнена: ${esc(operationEntryD
 </form></details>
 <div>${task.task_payment_payee?`Кому оплатить: ${esc(task.task_payment_payee)}`:''}</div>
 <div>${task.task_payment_purpose?`За что оплатить: ${esc(task.task_payment_purpose)}`:''}</div>
-${task.task_payment_amount!=null?`<div>Сумма: ${money(task.task_payment_amount)}</div>`:''}
 ${task.task_payment_date&&task.task_payment_status!=='none'?`<div>${task.task_payment_status==='paid'?'Дата оплаты':'Срок оплаты'}: ${esc(task.task_payment_date)}</div>`:''}
 ${task.task_payment_status==='unpaid'&&task.task_payment_date&&task.task_payment_date<todayInBaku?
 '<div class="red">Оплата просрочена</div>':''}
 ${task.task_payment_comment?`<div>${esc(task.task_payment_comment)}</div>`:''}
 </td>
+<td>${task.task_payment_amount!=null?`<strong>${money(task.task_payment_amount)}</strong>`:
+task.task_payment_status==='none'?'—':canManage?
+`<button type="button" class="light" data-management-only data-edit-task="${esc(task.id)}" data-edit-payment-amount>Указать сумму</button>`:
+'Не указана'}</td>
 <td>${task.status==='done'?'—':`<button type="button" class="light" data-id="${esc(task.id)}"
 data-status="${task.status==='accepted'?'done':'accepted'}" onclick="advanceTeamTask(this)">${task.status==='planned'?'Принять':task.status==='delayed'?'Возобновить':'Выполнено'}</button>`}
 ${task.status==='accepted'?`<button type="button" class="light" data-id="${esc(task.id)}"
@@ -4104,7 +4107,7 @@ data-due="${esc(task.due_date)}" onclick="delayTeamTask(this)">Задержив�
 ${canManage?`<button type="button" class="light" data-management-only data-edit-task="${esc(task.id)}">Изменить</button>
 <button type="button" class="danger" data-management-only data-delete-task="${esc(task.id)}">Удалить</button>`:''}</td>
 </tr>`;}).join('')}
-<tr id="team-tasks-empty" ${tasks.data.length?'hidden':''}><td colspan="9">Нет заданий по выбранному сроку</td></tr></tbody></table></div>`;
+<tr id="team-tasks-empty" ${tasks.data.length?'hidden':''}><td colspan="10">Нет заданий по выбранным фильтрам</td></tr></tbody></table></div>`;
 panel.querySelector('#copy-team-tasks').addEventListener('click',async ()=>{
 const visibleIds=new Set([...panel.querySelectorAll('tr[data-task-due]:not([hidden])')]
 .map(row=>row.dataset.taskId));
@@ -4113,20 +4116,19 @@ if(!selected.length){
 notify('По выбранному фильтру нет неоплаченных выплат');
 return;
 }
-const lines=selected.map((task,index)=>[
-(index+1)+'. Кому оплатить: '+(task.task_payment_payee||task.supplier||'Не указано'),
-'За что: '+(task.task_payment_purpose||task.title),
-'Сумма: '+(task.task_payment_amount==null?'Не указана':money(task.task_payment_amount)),
-task.project_id==null?'':'Объект: '+projectName(task.project_id),
-task.task_payment_date?'Срок оплаты: '+task.task_payment_date.split('-').reverse().join('.'):'',
-task.task_payment_comment?'Комментарий: '+task.task_payment_comment:''
-].filter(Boolean).join('\n'));
+const lines=selected.map((task,index)=>{
+const oneLine=value=>String(value??'').replace(/\s+/g,' ').trim();
+const payee=oneLine(task.task_payment_payee||task.supplier)||'Получатель не указан';
+const purpose=oneLine(task.task_payment_purpose||task.title);
+const amount=task.task_payment_amount==null?'сумма не указана':money(task.task_payment_amount);
+return (index+1)+'. '+[payee,amount,purpose].filter(Boolean).join(' — ');
+});
 const preview=panel.querySelector('#team-task-copy-preview');
 const field=panel.querySelector('#team-task-copy-text');
 const total=round(selected.reduce((sum,task)=>sum+n(task.task_payment_amount),0));
 const missing=selected.filter(task=>task.task_payment_amount==null).length;
 const summary='Итого '+(missing?'по указанным суммам: ':'к оплате: ')+money(total);
-field.value=['Выплаты к оплате',...lines,summary+(missing?' · Без суммы: '+missing:'')].join('\n\n');
+field.value=['Выплаты к оплате',...lines,'',summary+(missing?' · Без суммы: '+missing:'')].join('\n');
 preview.hidden=false;
 try{
 await navigator.clipboard.writeText(field.value);
@@ -4161,7 +4163,7 @@ form.dataset.taskId=task.id;
 togglePaymentInputs(true);
 submit.textContent='Сохранить изменения';
 cancel.hidden=false;
-form.elements.namedItem('title').focus();
+form.elements.namedItem(button.hasAttribute('data-edit-payment-amount')?'task_payment_amount':'title').focus();
 });
 }
 for(const button of panel.querySelectorAll('[data-delete-task]')){
