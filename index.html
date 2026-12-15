@@ -1,4 +1,4 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -3874,7 +3874,7 @@ const panel=el('team-directory');
 try{
 const [employees,tasks,management]=await Promise.all([
 db.from('fng_employees').select('id,name,job_title').order('name'),
-page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at,task_payment_status,task_payment_comment').order('due_date'):null,
+page==='tasks'?db.from('fng_tasks').select('id,title,project_id,employee_id,due_date,supplier,priority,delay_reason,status,accepted_at,completed_at,task_payment_status,task_payment_comment,task_payment_date').order('due_date'):null,
 page==='tasks'?db.rpc('fng_can_manage_tasks'):null
 ]);
 if(!panel.isConnected)return;
@@ -3915,6 +3915,7 @@ ${people.map(person=>`<option value="${esc(person.id)}">${esc(person.name)}</opt
 <div><label>Срок<input name="due_date" type="date" required></label></div>
 <div><label>Приоритет<select name="priority">${Object.entries(priorities).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label></div>
 <div data-new-task-payment><label>Оплата<select name="task_payment_status">${paymentOptions('none')}</select></label></div>
+<div data-new-task-payment><label>Дата оплаты<input type="date" name="task_payment_date"></label></div>
 <div data-new-task-payment><label>Комментарий к оплате<input name="task_payment_comment" maxlength="500"></label></div>
 <div class="actions"><button class="gold" data-task-submit ${people.length?'':'disabled'}>Добавить задание</button>
 <button type="button" class="light" data-task-cancel hidden>Отменить редактирование</button>
@@ -3929,19 +3930,25 @@ ${people.length?'':'<button type="button" class="light" onclick="showPage(\'peop
 </tr></thead><tbody>${tasks.data.map(task=>{
 const waitingPayment=task.status==='done'&&task.task_payment_status==='unpaid';
 const effectiveStatus=waitingPayment?'waiting-payment':task.status;
-return `<tr data-task-due="${esc(task.due_date)}" data-task-status="${esc(effectiveStatus)}" class="${effectiveStatus!=='done'&&task.due_date<todayInBaku?'task-overdue':''}">
+const actionDue=waitingPayment?(task.task_payment_date||''):task.due_date;
+return `<tr data-task-due="${esc(actionDue)}" data-task-status="${esc(effectiveStatus)}" class="${effectiveStatus!=='done'&&actionDue&&actionDue<todayInBaku?'task-overdue':''}">
 <td>${esc(task.title)}</td><td>${esc(projectName(task.project_id))}</td><td>${esc(task.supplier||'—')}</td>
-<td>${esc(names.get(task.employee_id)||'—')}</td><td>${esc(task.due_date)}</td>
+<td>${esc(names.get(task.employee_id)||'—')}</td><td>${task.status==='delayed'?'Перенесено на ':''}${esc(task.due_date)}</td>
 <td><span class="task-status task-priority-${esc(task.priority)}">${priorities[task.priority]}</span></td>
 <td><span class="task-status task-status-${waitingPayment?'delayed':esc(task.status)}">${waitingPayment?'Работа выполнена · ждёт оплаты':statuses[task.status]}</span>
-${task.status==='delayed'&&task.delay_reason?`<div>${esc(task.delay_reason)}</div>`:''}</td>
+${task.status==='delayed'&&task.delay_reason?`<div>${esc(task.delay_reason)}</div>`:''}
+${task.completed_at?`<div>Работа выполнена: ${esc(operationEntryDate(task.completed_at))}</div>`:''}</td>
 <td>
 <details><summary>${task.task_payment_status==='paid'?'Оплачено':task.task_payment_status==='unpaid'?'Не оплачено':'Не требуется'}</summary>
 <form data-task-id="${esc(task.id)}" onsubmit="event.preventDefault();saveTeamPaymentStatus(this)">
 <label>Статус оплаты<select name="payment_status">${paymentOptions(task.task_payment_status)}</select></label>
+<label>Дата оплаты<input type="date" name="payment_date" value="${esc(task.task_payment_date||'')}"></label>
 <label>Комментарий<input name="payment_comment" maxlength="500" value="${esc(task.task_payment_comment||'')}"></label>
 <button type="submit" class="light">Сохранить</button>
 </form></details>
+${task.task_payment_date&&task.task_payment_status!=='none'?`<div>${task.task_payment_status==='paid'?'Дата оплаты':'Срок оплаты'}: ${esc(task.task_payment_date)}</div>`:''}
+${task.task_payment_status==='unpaid'&&task.task_payment_date&&task.task_payment_date<todayInBaku?
+'<div class="red">Оплата просрочена</div>':''}
 ${task.task_payment_comment?`<div>${esc(task.task_payment_comment)}</div>`:''}
 </td>
 <td>${task.status==='done'?'—':`<button type="button" class="light" data-id="${esc(task.id)}"
@@ -3994,6 +4001,7 @@ for(const key of Object.keys(data))data[key]=data[key].trim();
 if(page==='tasks'){
 if(!data.title)return;
 data.project_id=data.project_id||null;
+if('task_payment_date' in data)data.task_payment_date=data.task_payment_status==='none'?null:data.task_payment_date||null;
 }else if(!data.name)return;
 const button=form.querySelector('button[type="submit"], button.gold');
 button.disabled=true;
@@ -4032,7 +4040,8 @@ button.disabled=true;
 try{
 const {error}=await db.rpc('fng_set_task_payment',{
 p_task:form.dataset.taskId,p_status:form.elements.namedItem('payment_status').value,
-p_comment:form.elements.namedItem('payment_comment').value.trim()
+p_comment:form.elements.namedItem('payment_comment').value.trim(),
+p_payment_date:form.elements.namedItem('payment_date').value||null
 });
 if(error)throw error;
 if(form.isConnected)await renderTeamPage();
@@ -4067,7 +4076,7 @@ for(const row of el('team-directory').querySelectorAll('[data-task-due]')){
 const {taskDue,taskStatus}=row.dataset;
 row.hidden=select.value==='today'?taskDue!==date:
 select.value==='tomorrow'?taskDue!==tomorrow.toISOString().slice(0,10):
-select.value==='overdue'?(taskDue>=date||taskStatus==='done'):false;
+select.value==='overdue'?(!taskDue||taskDue>=date||taskStatus==='done'):false;
 if(!row.hidden)count++;
 }
 el('team-tasks-empty').hidden=count!==0;
