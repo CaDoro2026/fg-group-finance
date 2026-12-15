@@ -3272,6 +3272,17 @@ function renderOperations(){
 
 const rows=[...operations.filter(o=>!o.supplier_opening_debt),...bankFeeOperations(),...exchangeFeeOperations(),
 ...dollarExchangeOperations().filter(o=>o.cash_role==='exchange_fee')];
+const cashRows=companyCash().rows;
+const cashIds=new Set(cashRows.map(o=>String(o.id)));
+const operationIds=new Set(rows.map(o=>String(o.id)));
+const extraCashRows=cashRows.filter(o=>!operationIds.has(String(o.id)));
+const transferRows=transfers.map(t=>({
+id:'transfer-'+t.id, operation_date:t.transfer_date, created_at:t.created_at,
+operation_type:'transfer', cash_role:'transfer', cash_account_id:t.from_account_id,
+destination_account_id:t.to_account_id, amount:t.amount, paid_amount:t.amount,
+description:t.comment
+}));
+rows.push(...extraCashRows,...transferRows);
 
 el('content').innerHTML=`
 ${supplierPaymentPanel()}
@@ -3319,7 +3330,10 @@ ${projects.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</opti
 <th scope="col"><label for="operation-list-type">Тип</label>
 <select id="operation-list-type" form="operation-list-filters" onchange="filterOperationList()">
 <option value="">Все операции</option>
-<option value="expense" selected>Все расходы</option>
+<option value="expense">Все расходы</option>
+<option value="cash-movements" selected>Все движения кассы</option>
+<option value="advance">Выдали под отчёт</option>
+<option value="transfer">Переводы между кассами</option>
 <option value="office">Офисные расходы</option>
 <option value="non-office">Расходы вне офиса</option>
 <option value="income">Только доходы</option></select></th>
@@ -3364,6 +3378,9 @@ ${rows.map(o=>`
 
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
 data-entry-id="${esc(o.origin_advance_id??o.origin_exchange_id??o.id)}"
+data-cash-role="${esc(o.cash_role??'')}"
+data-cash-movement="${cashIds.has(String(o.id))||o.cash_role==='transfer'}"
+data-destination-cash="${o.destination_account_id==null?'':'id:'+esc(o.destination_account_id)}"
 data-entry-created="${esc(o.created_at??'')}" data-entered-date="${esc(operationEntryDate(o.created_at))}" data-entry-date="${esc(o.operation_date??'')}"
 data-cash="${o.cash_role==='advance_expense'?'advance':o.cash_account_id==null?'none':'id:'+esc(o.cash_account_id)}"
 data-documents="${!['bank_fee','exchange_fee'].includes(o.cash_role)&&docsFor(o.id).length?'yes':'no'}"
@@ -3381,8 +3398,9 @@ data-office="${projectName(o.project_id).trim().toLocaleLowerCase('ru')==='оф�
 o.operation_type==='income'
 ?'green':'red'
 }">
-${o.operation_type==='income'
-?'Доход':'Расход'}
+${o.cash_role==='transfer'?'Перевод между кассами':
+cashRoleLabels[o.cash_role]||(o.purchase_is_payment?'Оплата счёта поставщика':
+o.operation_type==='income'?'Доход':'Расход')}
 </td>
 
 <td>${['bank_fee','exchange_fee'].includes(o.cash_role)?cashRoleLabels[o.cash_role]:esc(categoryName(o.category_id))}</td>
@@ -3400,12 +3418,17 @@ o.operation_type==='expense'
 ?esc(executionStatus(o)):'—'
 }</td>
 
-<td>${esc(o.cash_role==='advance_expense'?'Под отчёт':o.cash_account_id==null?'Касса не указана':accountName(o.cash_account_id))}</td>
+<td>${esc(o.cash_role==='transfer'?accountName(o.cash_account_id)+' → '+accountName(o.destination_account_id):
+o.cash_role==='advance_expense'?'Под отчёт':o.cash_account_id==null?'Касса не указана':accountName(o.cash_account_id))}</td>
 <td>${['bank_fee','exchange_fee'].includes(o.cash_role)?'—':documentButtons(o.id)}</td>
 
 <td>
 
- ${o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
+ ${o.cash_role==='advance'||(o.cash_source_id!=null&&o.cash_role!=='advance_expense')?`<button class="light" type="button" onclick="showPage('accountability')">Подотчёт</button>`:
+['loan','deposit'].includes(o.cash_role)?`<button class="light" type="button" onclick="showPage('accountability')">Открыть подотчёт</button>`:
+o.cash_role==='transfer'?'—':o.purchase_is_payment?`<button class="light" type="button" onclick="showPage('purchases')">Закупки</button>`:
+o.cash_role==='dollar_exchange'?`<button class="light" type="button" onclick="showPage('dollar')">Касса USD</button>`:
+o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
 onclick="openAdvanceFee(this.dataset.advanceId)">Открыть выдачу</button>`:o.cash_role==='exchange_fee'?
 (o.origin_exchange_id==null?`<button class="light" type="button" onclick="showPage('dollar')">Открыть кассу USD</button>`:
 `<button class="light" type="button" data-management-only onclick="editOperation(${Number(o.origin_exchange_id)})">Открыть поступление</button>`):`
@@ -3496,15 +3519,17 @@ const rows=el('operation-list-rows').querySelectorAll('[data-operation-type]');
 const matched=[];
 for(const row of rows){
 const date=row.dataset.entryDate;
-const {operationType,office}=row.dataset;
-const matchesType=type==='office'||type==='non-office'
-?operationType==='expense'&&(office==='true')===(type==='office')
-:!type||operationType===type;
+const {operationType,office,cashRole,cashMovement}=row.dataset;
+const matchesType=type==='cash-movements'?cashMovement==='true':
+type==='advance'?cashRole==='advance':
+type==='office'||type==='non-office'
+?operationType==='expense'&&cashRole!=='advance'&&(office==='true')===(type==='office')
+:!type||(operationType===type&&(type!=='expense'||cashRole!=='advance'));
 const matches=matchesType&&
 (!project||row.dataset.project===project)&&(!category||row.dataset.category===category)&&
 (!from||date>=from)&&(!to||date<=to)&&
 (!entered||row.dataset.enteredDate===entered)&&(!exactDate||date===exactDate)&&
-(!documents||row.dataset.documents===documents)&&(!cash||row.dataset.cash===cash)&&
+(!documents||row.dataset.documents===documents)&&(!cash||row.dataset.cash===cash||row.dataset.destinationCash===cash)&&
 (!execution||row.cells[9].textContent.trim().toLocaleLowerCase('ru')===execution)&&
 (!amount||Number(row.dataset.amount).toFixed(2).startsWith(amount))&&
 (!paid||Number(row.dataset.paid).toFixed(2).startsWith(paid))&&
@@ -3528,9 +3553,11 @@ totals.map(total=>
 function operationListTotals(rows){
 return [
 {type:'expense',label:'Расходы',paidLabel:'Оплачено'},
-{type:'income',label:'Доходы',paidLabel:'Получено'}
+{type:'income',label:'Доходы',paidLabel:'Получено'},
+{type:'advance',label:'Выдали под отчёт',paidLabel:'Выдано'},
+{type:'transfer',label:'Переводы между кассами',paidLabel:'Переведено'}
 ].flatMap(total=>{
-const matched=rows.filter(row=>row.dataset.operationType===total.type);
+const matched=rows.filter(row=>(row.dataset.cashRole==='advance'?'advance':row.dataset.operationType)===total.type);
 return matched.length?[{
 ...total,
 amount:round(matched.reduce((sum,row)=>sum+n(row.dataset.amount),0)),
@@ -4516,13 +4543,14 @@ function cashExpenseCategory(operation){
 if(operation.operation_type!=='expense'||operation.cash_transfer_label||
 (operation.cash_role&&!operation.purchase_is_payment))return '';
 const known=operation.category_id==null?'—':categoryName(operation.category_id);
-const text=(known==='—'?operation.description:known)||'';
+if(known!=='—')return known;
+const text=operation.description||'';
 if(/обед|nahar/i.test(text))return 'Обед';
 if(/маркет|market/i.test(text))return 'Маркет';
 if(/хоз[.\s-]*(?:товар|нужд)|хозяйственн[а-яё]+\s+товар|товар[ыа]?\s+для\s+офиса/i.test(text))return 'Товары для офиса';
 if(/такси|taxi|taksi/i.test(text))return 'Такси';
 if(/транспорт|transport|nəqliyyat/i.test(text))return 'Транспорт';
-return known==='—'?'Без категории':known;
+return 'Без категории';
 }
 
 function cashMonthlyExpenses(data){
@@ -4562,7 +4590,7 @@ const {date,project:projectId,operation:kind,amount}=row.dataset;
 const text=row.cells[4].textContent.toLocaleLowerCase('ru');
 const matches=(!dateFrom||date>=dateFrom)&&(!dateTo||date<=dateTo)&&
 (!project||project==='project:'+projectId)&&(!operation||operation===kind)&&
-(!category||row.dataset.category===category)&&
+(!category||row.dataset.category.toLocaleLowerCase('ru')===category)&&
 text.includes(description)&&(!amountFrom||Number(amount)>=Number(amountFrom))&&
 (!amountTo||Number(amount)<=Number(amountTo));
 row.hidden=!matches;
@@ -4654,7 +4682,13 @@ const {opening,received,paid,total,rows,accounts:matched,databaseTotal}=departme
 rows.sort((a,b)=>String(b.operation_date??'').localeCompare(String(a.operation_date??'')));
 const projectsInCash=new Map(rows.map(o=>[String(o.project_id??''),projectName(o.project_id)]));
 const operationTypes=[...new Set(rows.map(cashMovementLabel))].sort((a,b)=>a.localeCompare(b,'ru'));
-const expenseCategories=[...new Set(rows.map(cashExpenseCategory).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
+const expenseCategories=new Map();
+for(const name of rows.map(cashExpenseCategory).filter(Boolean)){
+expenseCategories.set(name.toLocaleLowerCase('ru'),name);
+}
+for(const category of categories.filter(c=>!c.type||c.type==='expense')){
+expenseCategories.set(category.name.toLocaleLowerCase('ru'),category.name);
+}
 const openingRows=(matched??accounts).filter(a=>n(a.opening_balance)!==0);
 return `
 <section class="panel" id="cash-breakdown" tabindex="-1"
@@ -4673,7 +4707,7 @@ ${openingRows.length?`<details>
 <summary>Начальные остатки по кассам</summary>
 <ul>${openingRows.map(a=>`<li>${esc(a.name)} — ${money(a.opening_balance)}</li>`).join('')}</ul>
 </details>`:''}
-<form id="cash-filters" oninput="filterCashBreakdown()" onsubmit="event.preventDefault()">
+<form id="cash-filters" oninput="filterCashBreakdown()" onsubmit="event.preventDefault();filterCashBreakdown()">
 <div class="formgrid">
 <div><label for="cash-date-from">Дата с</label><input type="date" id="cash-date-from"></div>
 <div><label for="cash-date-to">Дата по</label><input type="date" id="cash-date-to"></div>
@@ -4688,7 +4722,7 @@ ${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
 </select></div>
 <div><label for="cash-filter-category">Категория расхода</label>
 <select id="cash-filter-category"><option value="">Все категории</option>
-${expenseCategories.map(category=>`<option value="${esc(category)}">${esc(category)}</option>`).join('')}
+${[...expenseCategories].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([key,name])=>`<option value="${esc(key)}">${esc(name)}</option>`).join('')}
 </select></div>
 <div class="full"><label for="cash-filter-description">Описание</label>
 <input type="search" id="cash-filter-description" placeholder="Поиск по описанию"></div>
@@ -4698,7 +4732,8 @@ ${expenseCategories.map(category=>`<option value="${esc(category)}">${esc(catego
 <input type="text" inputmode="decimal" id="cash-amount-to"></div>
 </div>
 <p class="muted">Для расхода укажите сумму со знаком минус.</p>
-<div class="actions"><button type="button" class="light" onclick="el('cash-filters').reset();filterCashBreakdown()">Сбросить фильтры</button>
+<div class="actions"><button type="submit" class="light">Применить фильтры</button>
+<button type="button" class="light" onclick="el('cash-filters').reset();filterCashBreakdown()">Сбросить фильтры</button>
 <button type="button" class="gold" onclick="exportCashBreakdown()">Скачать Excel</button></div>
 <p id="cash-filter-status" class="muted" role="status">Показано операций: ${rows.length} из ${rows.length}</p>
 </form>
