@@ -3501,10 +3501,11 @@ const groups=new Map();
 let amountTotal=0;
 let paidTotal=0;
 for(const row of data.slice(1)){
+const project=!row[2]||row[2]==='—'?'Без объекта':row[2];
 const type=row[3];
 const category=!row[4]||row[4]==='—'?'Без категории':row[4];
-const key=JSON.stringify([type,category]);
-const group=groups.get(key)??{type,category,amount:0,paid:0};
+const key=JSON.stringify([project,type,category]);
+const group=groups.get(key)??{project,type,category,amount:0,paid:0};
 group.amount+=row[7];
 group.paid+=row[8];
 groups.set(key,group);
@@ -3512,11 +3513,11 @@ amountTotal+=row[7];
 paidTotal+=row[8];
 }
 const details=[...groups.values()].sort((a,b)=>
-a.type.localeCompare(b.type,'ru')||a.category.localeCompare(b.category,'ru'));
+a.project.localeCompare(b.project,'ru',{numeric:true})||a.type.localeCompare(b.type,'ru')||a.category.localeCompare(b.category,'ru'));
 return [
-['Категория','Тип операции','Сумма, AZN','Фактическая оплата, AZN'],
-...details.map(row=>[row.category,row.type,round(row.amount),round(row.paid)]),
-['Итого по выбранным операциям','',round(amountTotal),round(paidTotal)]
+['Объект','Категория','Тип операции','Сумма, AZN','Фактическая оплата, AZN'],
+...details.map(row=>[row.project,row.category,row.type,round(row.amount),round(row.paid)]),
+['Итого по выбранным операциям','','',round(amountTotal),round(paidTotal)]
 ];
 }
 
@@ -3539,11 +3540,11 @@ const wb=XLSX.utils.book_new();
 addExcelSheet(wb,'Операции',data);
 addExcelSheet(wb,'Итоги',totals);
 const totalsSheet=wb.Sheets['Итоги'];
-totalsSheet['!autofilter']={ref:'A1:D'+(totals.length-1)};
-totalsSheet['!cols']=[{wch:36},{wch:18},{wch:16},{wch:26}];
+totalsSheet['!autofilter']={ref:'A1:E'+(totals.length-1)};
+totalsSheet['!cols']=[{wch:34},{wch:36},{wch:18},{wch:16},{wch:26}];
 for(let row=2;row<=totals.length;row++){
-totalsSheet['C'+row].z='0.00';
 totalsSheet['D'+row].z='0.00';
+totalsSheet['E'+row].z='0.00';
 }
 const filename=category.replace(/[\\/:*?"<>|]/g,'_').slice(0,80);
 XLSX.writeFile(wb,'Операции — '+filename+' — '+today()+'.xlsx');
