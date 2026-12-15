@@ -1806,7 +1806,7 @@ return `
 
 <div class="${inProject?'hidden':''}">
 <label>Объект</label>
-<select id="opProject">
+<select id="opProject" onchange="calculateOperation()">
 ${projectOptions(activeProject)}
 </select>
 </div>
@@ -2065,8 +2065,16 @@ round(quantity*n(val('opClientUnit')));
 calculateOperation();
 }
 
+function isOfficeExpenseProject(project){
+return projectName(project).trim().toLocaleLowerCase('ru')==='офис';
+}
+
 function calculateOperation(){
 const expense=val('opType')==='expense';
+const officeExpense=expense&&isOfficeExpenseProject(currentPage==='projects'?activeProject:val('opProject'));
+for(const id of ['clientUnitField','clientAmountField','fgClientStatusField']){
+el(id)?.classList.toggle('hidden',!expense||officeExpense);
+}
 const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
 const client=n(val('opClient'));
@@ -2077,11 +2085,11 @@ if(!target)return;
 if(expense){
 target.innerHTML=`
 <div class="notice">
-Расчётная прибыль:
+${officeExpense?'':`Расчётная прибыль:
 <b class="${client-amount<0?'red':'green'}">
 ${val('opClient')===''?'Не определена':money(client-amount)}
 </b>
-<br>
+<br>`}
 Не оплачено поставщику:
 <b class="red">${money(Math.max(0,amount-paid))}</b>
 <br>
@@ -2132,8 +2140,11 @@ if(fx)syncOperationExchange();
 const quantity=n(val('opQuantity'));
 const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
-const client=val('opClient')===''?null:n(val('opClient'));
-const zeroCostCharge=expense&&Boolean(project)&&val('opAmount')!==''&&
+const officeExpense=expense&&isOfficeExpenseProject(project);
+const historicOfficeExpense=officeExpense&&old&&same(old.project_id,project);
+const client=officeExpense?(historicOfficeExpense?old.client_amount??null:null):
+val('opClient')===''?null:n(val('opClient'));
+const zeroCostCharge=expense&&!officeExpense&&Boolean(project)&&val('opAmount')!==''&&
 amount===0&&client>0&&paid===0;
 const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
 const cashAccount=advance||zeroCostCharge?'':val('opCashAccount');
@@ -2152,7 +2163,7 @@ if(!val('opDescription')||
 (amount<=0&&!zeroCostCharge)||
 paid<0||
 (expense&&quantity<=0)||
-(expense&&project&&client===null&&(!old||old.client_amount!=null))||
+(expense&&!officeExpense&&project&&client===null&&(!old||old.client_amount!=null))||
 (expense&&client!==null&&client<0)){
 showSaveError('Проверьте описание, дату и суммы');
 return;
@@ -2229,8 +2240,8 @@ unit:expense?val('opUnit'):null,
 unit_cost:expense&&val('opUnitCost')!==''
 ?n(val('opUnitCost')):null,
 
-client_unit_price:expense&&val('opClientUnit')!==''
-?n(val('opClientUnit')):null,
+client_unit_price:officeExpense?(historicOfficeExpense?old.client_unit_price??null:null):
+expense&&val('opClientUnit')!==''?n(val('opClientUnit')):null,
 
 amount:amount,
 client_amount:expense?client:null,
