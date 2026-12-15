@@ -5996,7 +5996,7 @@ return true;
 
 function openSpendingReport(){
 showPage('reports');
-previewStatement('cashflow',{mode:'expense'});
+previewStatement('personMoney');
 }
 
 function renderStatementPanel(){
@@ -6013,14 +6013,13 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 <p class="muted">Оставьте даты пустыми, чтобы выгрузить все записи.</p>
 <div class="actions">
 <button class="gold" id="cash-flow-export" onclick="previewStatement('cashflow')">Движение денег</button>
-<button class="gold" onclick="previewStatement('cashflow',{mode:'expense'})">Отчёт по тратам</button>
 <button class="gold" onclick="previewStatement('dollars')">Движение USD</button>
 <button class="gold" onclick="previewStatement('deposits')">Депозиты</button>
 <button class="gold" onclick="previewStatement('office')">Расходы офиса</button>
 <button class="gold" onclick="previewStatement('salary')">Зарплата</button>
 <button class="gold" onclick="previewStatement('officeRent')">Аренда офиса</button>
 <button class="gold" onclick="previewStatement('advances')">Выдачи под отчёт</button>
-<button class="gold" onclick="previewStatement('personMoney')">Деньги по людям</button>
+<button class="gold" onclick="previewStatement('personMoney')">Отчёт по расходам</button>
 <button class="gold" onclick="previewStatement('transfers')">Переводы между кассами</button>
 <button class="gold" onclick="previewStatement('suppliers')">По поставщикам</button>
 <button class="gold" onclick="previewStatement('projects')">По объектам</button>
@@ -6282,7 +6281,7 @@ const rows=[...people.values()].filter(row=>row.slice(1).some(value=>round(value
 .map(([name,...amounts])=>[name,...amounts.map(round)]);
 details.sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
 return {
-title:'Деньги по людям',
+title:'Отчёт по расходам',
 cashSummary:personMoneyCashSummary(from,to,cash),
 headings:['Получатель','Под отчётом на начало, AZN','Выдано под отчёт, AZN','Расходы по отчёту, AZN',
 'Возвращено, AZN','Прямые оплаты и выплаты, AZN','Остаток под отчётом, AZN'],
@@ -6539,10 +6538,21 @@ notify('За выбранный период записей нет');
 return;
 }
 const workbook=XLSX.utils.book_new();
-if(statement.cashSummary)addExcelSheet(workbook,'Сводка кассы',statement.cashSummary);
+if(kind==='personMoney'){
+addExcelSheet(workbook,statement.title,[
+...statement.cashSummary,
+[],
+['Расчёты по получателям'],
+statement.headings,...statement.rows,statement.totals,
+[],
+['Детализация операций'],
+...statement.details
+]);
+delete workbook.Sheets[statement.title]['!autofilter'];
+}else{
 addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
 if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги периода',statement.summary);
-if(statement.details)addExcelSheet(workbook,'Детализация',statement.details);
+}
 if(statement.supplierPayments)addExcelSheet(workbook,'Оплаты по счетам',statement.supplierPayments);
 if(statement.supplierPlan)addExcelSheet(workbook,'График платежей',statement.supplierPlan);
 if(statement.supplierProjectPayments)addExcelSheet(workbook,'Оплаты по объектам',statement.supplierProjectPayments);
