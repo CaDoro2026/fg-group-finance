@@ -4616,19 +4616,24 @@ return false;
 
 const rows=el('cash-filter-rows').querySelectorAll('[data-cash-movement]');
 let count=0;
+let paid=0;
 for(const row of rows){
 const {date,project:projectId,operation:kind,amount}=row.dataset;
 const text=row.cells[4].textContent.toLocaleLowerCase('ru');
 const matches=(!dateFrom||date>=dateFrom)&&(!dateTo||date<=dateTo)&&
-(!project||project==='project:'+projectId)&&(!operation||operation===kind)&&
+(!project||project==='project:'+projectId)&&(!operation||(operation==='outflows'?Number(amount)<0:operation===kind))&&
 (!category||row.dataset.category.toLocaleLowerCase('ru')===category)&&
 text.includes(description)&&(!amountFrom||Number(amount)>=Number(amountFrom))&&
 (!amountTo||Number(amount)<=Number(amountTo));
 row.hidden=!matches;
-if(matches)count++;
+if(matches){
+count++;
+paid+=Math.max(0,-Number(amount));
+}
 }
 el('cash-filter-empty').hidden=count!==0;
-status.textContent='Показано операций: '+count+' из '+rows.length;
+status.textContent='Показано операций: '+count+' из '+rows.length+
+' · Всего списано по фильтрам: '+money(round(paid));
 return true;
 }
 
@@ -4662,6 +4667,7 @@ const totals=[
 if(scope.databaseTotal!=='')totals.push(['Остаток по данным базы',Number(scope.databaseTotal)]);
 totals.push([],['Дата с',val('cash-date-from')||'Без ограничения'],
 ['Дата по',val('cash-date-to')||'Без ограничения'],
+['Операция',el('cash-filter-operation').selectedOptions[0].textContent],
 ['Операций по фильтрам',data.length],
 ['Поступления по фильтрам',received],['Выбытия по фильтрам',paid],
 ['Движение по фильтрам',round(received-paid)]);
@@ -4672,6 +4678,16 @@ addExcelSheet(workbook,'Операции',[
 ...data
 ]);
 addExcelSheet(workbook,'Итоги',totals);
+const outflowsByType=new Map();
+for(const row of data){
+if(row[6]>=0)continue;
+outflowsByType.set(row[2],(outflowsByType.get(row[2])??0)-row[6]);
+}
+addExcelSheet(workbook,'Списания по видам',[
+['Операция','Списано, AZN'],
+...[...outflowsByType].sort(([a],[b])=>a.localeCompare(b,'ru')).map(([name,total])=>[name,round(total)]),
+['Всего списано',paid]
+]);
 addExcelSheet(workbook,'Расходы по месяцам',[
 ['Месяц','Категория','Оплачено, AZN'],
 ...cashMonthlyExpenses(data)
@@ -4749,6 +4765,7 @@ ${[...projectsInCash].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,name])
 </select></div>
 <div><label for="cash-filter-operation">Операция</label>
 <select id="cash-filter-operation"><option value="">Все операции</option>
+<option value="outflows">Все списания</option>
 ${operationTypes.map(label=>`<option>${esc(label)}</option>`).join('')}
 </select></div>
 <div><label for="cash-filter-category">Категория расхода</label>
@@ -4766,7 +4783,7 @@ ${[...expenseCategories].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([key,na
 <div class="actions"><button type="submit" class="light">Применить фильтры</button>
 <button type="button" class="light" onclick="el('cash-filters').reset();filterCashBreakdown()">Сбросить фильтры</button>
 <button type="button" class="gold" onclick="exportCashBreakdown()">Скачать Excel</button></div>
-<p id="cash-filter-status" class="muted" role="status">Показано операций: ${rows.length} из ${rows.length}</p>
+<p id="cash-filter-status" class="muted" role="status">Показано операций: ${rows.length} из ${rows.length} · Всего списано по фильтрам: ${money(paid)}</p>
 </form>
 <div class="table-wrap">
 <table>
@@ -4782,12 +4799,12 @@ data-category="${esc(cashExpenseCategory(o))}" data-amount="${amount}">
 <td>${esc(projectName(o.project_id))}</td>
 <td>${cashMovementLabel(o)}</td>
 <td>${esc(cashExpenseCategory(o))}</td>
-<td>${o.cash_role?esc(o.partner_name)+' · ':''}${esc(o.description)}</td>
+<td>${o.partner_name?esc(o.partner_name)+' · ':''}${esc(o.description)}</td>
 <td>${esc(accountName(o.cash_account_id))}</td>
 <td class="${amount<0?'red':'green'}">${amount>0?'+':''}${money(amount)}</td>
 </tr>`;
 }).join('')}
-<tr id="cash-filter-empty" ${rows.length?'hidden':''}><td colspan="6">По этим условиям операций нет</td></tr>
+<tr id="cash-filter-empty" ${rows.length?'hidden':''}><td colspan="7">По этим условиям операций нет</td></tr>
 </tbody>
 </table>
 </div>
