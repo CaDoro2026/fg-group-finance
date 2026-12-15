@@ -3344,6 +3344,12 @@ inputmode="decimal" placeholder="Любая" oninput="filterOperationList()" sty
 <option value="">Все</option>
 ${[...new Set(rows.filter(o=>o.operation_type==='expense').map(executionStatus))].map(status=>`<option>${esc(status)}</option>`).join('')}
 </select></th>
+<th scope="col"><label for="operation-filter-cash">Касса</label>
+<select id="operation-filter-cash" form="operation-list-filters" onchange="filterOperationList()">
+<option value="">Все кассы</option><option value="none">Касса не указана</option>
+<option value="advance">Под отчёт</option>
+${accounts.map(account=>`<option value="id:${esc(account.id)}">${esc(account.name)}</option>`).join('')}
+</select></th>
 <th scope="col"><label for="operation-filter-documents">Документы</label>
 <select id="operation-filter-documents" form="operation-list-filters" onchange="filterOperationList()">
 <option value="">Все</option><option value="yes">Есть</option><option value="no">Нет</option>
@@ -3359,6 +3365,7 @@ ${rows.map(o=>`
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
 data-entry-id="${esc(o.origin_advance_id??o.origin_exchange_id??o.id)}"
 data-entry-created="${esc(o.created_at??'')}" data-entered-date="${esc(operationEntryDate(o.created_at))}" data-entry-date="${esc(o.operation_date??'')}"
+data-cash="${o.cash_role==='advance_expense'?'advance':o.cash_account_id==null?'none':'id:'+esc(o.cash_account_id)}"
 data-documents="${!['bank_fee','exchange_fee'].includes(o.cash_role)&&docsFor(o.id).length?'yes':'no'}"
 data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
 data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
@@ -3393,6 +3400,7 @@ o.operation_type==='expense'
 ?esc(executionStatus(o)):'—'
 }</td>
 
+<td>${esc(o.cash_role==='advance_expense'?'Под отчёт':o.cash_account_id==null?'Касса не указана':accountName(o.cash_account_id))}</td>
 <td>${['bank_fee','exchange_fee'].includes(o.cash_role)?'—':documentButtons(o.id)}</td>
 
 <td>
@@ -3424,7 +3432,7 @@ data-management-only onclick="deleteOperation(this)">
 </tr>
 
 `).join('')}
-<tr id="operation-list-empty" ${rows.length?'hidden':''}><td colspan="12">Нет операций по выбранным фильтрам</td></tr>
+<tr id="operation-list-empty" ${rows.length?'hidden':''}><td colspan="13">Нет операций по выбранным фильтрам</td></tr>
 
 </tbody>
 <tfoot id="operation-list-totals" style="background:#edf1f6;font-weight:700" hidden></tfoot>
@@ -3469,6 +3477,7 @@ const to=filter('to');
 const entered=filter('entered');
 const exactDate=filter('date');
 const documents=filter('documents');
+const cash=val('operation-filter-cash');
 const execution=filter('status');
 const amount=filter('amount').replace(/\s/g,'').replace(',','.');
 const paid=filter('paid').replace(/\s/g,'').replace(',','.');
@@ -3495,7 +3504,7 @@ const matches=matchesType&&
 (!project||row.dataset.project===project)&&(!category||row.dataset.category===category)&&
 (!from||date>=from)&&(!to||date<=to)&&
 (!entered||row.dataset.enteredDate===entered)&&(!exactDate||date===exactDate)&&
-(!documents||row.dataset.documents===documents)&&
+(!documents||row.dataset.documents===documents)&&(!cash||row.dataset.cash===cash)&&
 (!execution||row.cells[9].textContent.trim().toLocaleLowerCase('ru')===execution)&&
 (!amount||Number(row.dataset.amount).toFixed(2).startsWith(amount))&&
 (!paid||Number(row.dataset.paid).toFixed(2).startsWith(paid))&&
@@ -3509,7 +3518,7 @@ const totals=operationListTotals(matched);
 footer.hidden=!totals.length;
 footer.innerHTML=totals.map(total=>`
 <tr><th scope="row" colspan="7">Итого — ${total.label.toLocaleLowerCase('ru')}</th>
-<td>${money(total.amount)}</td><td>${money(total.paid)}</td><td colspan="3"></td></tr>
+<td>${money(total.amount)}</td><td>${money(total.paid)}</td><td colspan="4"></td></tr>
 `).join('');
 status.textContent='Операций: '+matched.length+' из '+rows.length+
 totals.map(total=>
@@ -3565,8 +3574,8 @@ if(!rows.length)return;
 const filter=el('operation-filter-category');
 const category=filter.value?filter.selectedOptions[0].textContent.trim():'Все категории';
 const data=[
-['Дата операции','Дата внесения','Объект','Тип','Категория','Описание','Поставщик / заказчик','Сумма, AZN','Фактическая оплата, AZN','Статус исполнения'],
-...rows.map(row=>[...row.cells].slice(0,10).map((cell,index)=>
+['Дата операции','Дата внесения','Объект','Тип','Категория','Описание','Поставщик / заказчик','Сумма, AZN','Фактическая оплата, AZN','Статус исполнения','Касса'],
+...rows.map(row=>[...row.cells].slice(0,11).map((cell,index)=>
 index===7?n(row.dataset.amount):index===8?n(row.dataset.paid):cell.textContent.trim()))
 ];
 const totals=operationCategoryExcelTotals(data);
