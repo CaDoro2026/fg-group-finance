@@ -4057,14 +4057,19 @@ ${people.length?'':'<button type="button" class="light" onclick="showPage(\'peop
 <div class="actions"><label>Срок <select onchange="filterTeamTasks(this)">
 <option value="">Все задания</option><option value="today">Сегодня</option>
 <option value="tomorrow">Завтра</option><option value="overdue">Просрочено</option>
-</select></label></div>
+</select></label>
+<button type="button" class="light" id="copy-team-tasks">Скопировать список выплат</button></div>
+<div id="team-task-copy-preview" hidden>
+<label for="team-task-copy-text">Список для отправки</label>
+<textarea id="team-task-copy-text" rows="8" readonly></textarea>
+</div>
 <div class="table-wrap"><table><thead><tr>
 <th>Что сделать или купить</th><th>Объект</th><th>У кого купить</th><th>Ответственный</th><th>Срок</th><th>Приоритет</th><th>Статус</th><th>Оплата</th><th>Действие</th>
 </tr></thead><tbody>${tasks.data.map(task=>{
 const waitingPayment=task.status==='done'&&task.task_payment_status==='unpaid';
 const effectiveStatus=waitingPayment?'waiting-payment':task.status;
 const actionDue=waitingPayment?(task.task_payment_date||''):task.due_date;
-return `<tr data-task-due="${esc(actionDue)}" data-task-status="${esc(effectiveStatus)}" class="${effectiveStatus!=='done'&&actionDue&&actionDue<todayInBaku?'task-overdue':''}">
+return `<tr data-task-id="${esc(task.id)}" data-task-due="${esc(actionDue)}" data-task-status="${esc(effectiveStatus)}" class="${effectiveStatus!=='done'&&actionDue&&actionDue<todayInBaku?'task-overdue':''}">
 <td>${esc(task.title)}</td><td>${esc(projectName(task.project_id))}</td><td>${esc(task.supplier||'—')}</td>
 <td>${esc(names.get(task.employee_id)||'—')}</td><td>${task.status==='delayed'?'Перенесено на ':''}${esc(task.due_date)}</td>
 <td><span class="task-status task-priority-${esc(task.priority)}">${priorities[task.priority]}</span></td>
@@ -4094,6 +4099,34 @@ ${canManage?`<button type="button" class="light" data-management-only data-edit-
 <button type="button" class="danger" data-management-only data-delete-task="${esc(task.id)}">Удалить</button>`:''}</td>
 </tr>`;}).join('')}
 <tr id="team-tasks-empty" ${tasks.data.length?'hidden':''}><td colspan="9">Нет заданий по выбранному сроку</td></tr></tbody></table></div>`;
+panel.querySelector('#copy-team-tasks').addEventListener('click',async ()=>{
+const visibleIds=new Set([...panel.querySelectorAll('tr[data-task-due]:not([hidden])')]
+.map(row=>row.dataset.taskId));
+const selected=tasks.data.filter(task=>visibleIds.has(String(task.id))&&task.task_payment_status==='unpaid');
+if(!selected.length){
+notify('По выбранному фильтру нет неоплаченных выплат');
+return;
+}
+const lines=selected.map((task,index)=>[
+(index+1)+'. Кому оплатить: '+(task.task_payment_payee||task.supplier||'Не указано'),
+'За что: '+(task.task_payment_purpose||task.title),
+task.project_id==null?'':'Объект: '+projectName(task.project_id),
+task.task_payment_date?'Срок оплаты: '+task.task_payment_date.split('-').reverse().join('.'):'',
+task.task_payment_comment?'Комментарий: '+task.task_payment_comment:''
+].filter(Boolean).join('\n'));
+const preview=panel.querySelector('#team-task-copy-preview');
+const field=panel.querySelector('#team-task-copy-text');
+field.value=['Выплаты к оплате',...lines].join('\n\n');
+preview.hidden=false;
+try{
+await navigator.clipboard.writeText(field.value);
+notify('Список выплат скопирован');
+}catch{
+field.focus();
+field.select();
+notify('Текст выделен. Скопируйте его для отправки.');
+}
+});
 if(canManage){
 const form=panel.querySelector('#team-task-form');
 const submit=form.querySelector('[data-task-submit]');
