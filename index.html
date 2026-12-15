@@ -3625,7 +3625,8 @@ return cashEntries.filter(o=>o.cash_role==='advance'&&n(o.bank_fee_amount)>0).ma
 id:'bank-fee-'+o.id,origin_advance_id:o.id,operation_date:o.operation_date,created_at:o.created_at,
 operation_type:'expense',cash_role:'bank_fee',cash_account_id:o.cash_account_id,
 amount:n(o.bank_fee_amount),paid_amount:n(o.bank_fee_amount),client_amount:0,work_status:'completed',
-description:'Комиссия банка за выдачу под отчёт · '+o.partner_name
+partner_name:o.partner_name,
+description:'Комиссия за выдачу под отчёт ('+n(o.bank_fee_percent)+'%) · '+o.partner_name
 }));
 }
 
@@ -3643,12 +3644,12 @@ return operation.exchange_usd_amount==null?'':operation.exchange_usd_amount+' US
 operation.exchange_usd_rate+' · Комиссия '+operation.exchange_fee_percent+'%';
 }
 
-function advanceUsesBank(){
-return val('cashRole')==='advance'&&val('cashEntryMethod')==='Банковский перевод';
+function advanceSupportsTransferFee(){
+return val('cashRole')==='advance'&&['Банковский перевод','Карта'].includes(val('cashEntryMethod'));
 }
 
 function updateAdvanceBankFee(){
-const visible=advanceUsesBank();
+const visible=advanceSupportsTransferFee();
 el('advance-bank-fee-field').classList.toggle('hidden',!visible);
 if(!visible)return;
 const amount=round(n(val('cashEntryAmount')));
@@ -4294,13 +4295,13 @@ el('content').innerHTML=`
 <datalist id="cashPeopleList">${cashPeople().map(p=>`<option value="${esc(p.name)}"></option>`).join('')}</datalist></div>
 <div id="cashSourceField" class="hidden"><label for="cashSource">Исходная выдача или заём</label><select id="cashSource"></select></div>
 <div><label for="cashEntryDate">Дата</label><input type="date" id="cashEntryDate" value="${today()}"></div>
-<div><label for="cashEntryAmount">Сумма, AZN</label><input type="number" id="cashEntryAmount" min="0.01" step="0.01"></div>
+<div><label for="cashEntryAmount">Сумма, AZN</label><input type="number" id="cashEntryAmount" oninput="updateAdvanceBankFee()" min="0.01" step="0.01"></div>
 <div><label for="cashEntryMethod">Способ оплаты</label><select id="cashEntryMethod" onchange="syncCashAccount('cashEntryAccount');updateAdvanceBankFee()">
 <option>Наличные</option><option>Банковский перевод</option><option>Карта</option>
 </select></div>
 ${cashAccountField('cashEntryAccount','cashEntryMethod')}
 <div class="full hidden" id="advance-bank-fee-field">
-<label for="advance-bank-fee-percent">Комиссия банка, %</label>
+<label for="advance-bank-fee-percent">Комиссия за перевод, %</label>
 <input id="advance-bank-fee-percent" type="number" min="0" max="100" step="0.0001" oninput="updateAdvanceBankFee()">
 <p class="muted" id="advance-bank-fee-total" aria-live="polite"></p>
 </div>
@@ -4368,7 +4369,7 @@ return `<tr data-history-role="${esc(o.cash_role)}">
 <td>${esc(o.operation_date)}</td><td>${esc(cashRoleLabels[o.cash_role])}</td>
 <td>${esc(accountName(o.cash_account_id))}</td><td>${money(o.paid_amount)}</td>
 <td>${o.cash_role==='deposit'?'—':money(cashSourceBalance(o))}</td>
-<td>${esc(text||'')}${fee?`<p>Комиссия банка: ${money(fee)}</p>`:''}${linked.length?`<details>
+<td>${esc(text||'')}${fee?`<p>Комиссия за перевод (${n(o.bank_fee_percent)}%): ${money(fee)}</p>`:''}${linked.length?`<details>
 <summary>Расходы и возвраты (${linked.length})</summary>
 <ul>${linked.slice().sort(newestFirst).map(row=>`<li>${esc(row.operation_date)} ·
 ${esc(cashRoleLabels[row.cash_role]||'Операция')} · ${esc(projectName(row.project_id))} ·
@@ -4476,12 +4477,12 @@ const person=linked?source?.partner_name:val('cashPerson').trim();
 const amount=round(n(val('cashEntryAmount')));
 const date=val('cashEntryDate');
 const cashAccount=val('cashEntryAccount');
-const bankFeePercent=advanceUsesBank()?Number(val('advance-bank-fee-percent')):0;
+const bankFeePercent=advanceSupportsTransferFee()?Number(val('advance-bank-fee-percent')):0;
 if(!Number.isFinite(bankFeePercent)||bankFeePercent<0||bankFeePercent>100||
 Math.round(bankFeePercent*10000)/10000!==bankFeePercent){
 notify('Укажите корректный процент комиссии','error');return;
 }
-if(bankFeePercent>0&&!cashAccount){notify('Выберите банковский счёт для комиссии','error');return;}
+if(bankFeePercent>0&&!cashAccount){notify('Выберите кассовый счёт для списания комиссии','error');return;}
 const legacyUnassigned=existing&&existing.cash_account_id==null&&
 existing.payment_method===val('cashEntryMethod')&&role!=='deposit';
 if(!cashAccount&&!legacyUnassigned){notify('Выберите кассовый счёт','error');return;}
