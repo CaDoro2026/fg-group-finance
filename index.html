@@ -3273,8 +3273,6 @@ ${supplierPaymentPanel()}
 <input id="operation-filter-description" type="search"></div>
 <div><label for="operation-filter-partner">Поставщик / заказчик</label>
 <input id="operation-filter-partner" type="search"></div>
-<div><label for="operation-filter-amount">Сумма, AZN</label>
-<input id="operation-filter-amount" type="text" inputmode="decimal"></div>
 <div><label for="operation-filter-paid">Фактическая оплата, AZN</label>
 <input id="operation-filter-paid" type="text" inputmode="decimal"></div>
 <div><label for="operation-filter-status">Статус исполнения</label>
@@ -3316,7 +3314,9 @@ ${categories.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</op
 </select></th>
 <th>Описание</th>
 <th>Поставщик / заказчик</th>
-<th>Сумма</th>
+<th scope="col"><label for="operation-filter-amount">Сумма</label>
+<input id="operation-filter-amount" form="operation-list-filters" type="text"
+inputmode="decimal" placeholder="Любая" oninput="filterOperationList()" style="width:7rem"></th>
 <th>Фактическая оплата</th>
 <th>Статус исполнения</th>
 <th>Документы</th>
