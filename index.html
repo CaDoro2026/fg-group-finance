@@ -2459,6 +2459,7 @@ filters:{},
 sort:0,
 direction:-1,
 search:'',
+clientPrice:'',
 from:'',
 to:''
 });
@@ -2489,6 +2490,10 @@ String(c[1](o))).join(' ').toLowerCase();
 if(!text.includes(s.search.toLowerCase()))
 return false;
 }
+
+const clientPrice=s.clientPrice.trim().replace(/\s/g,'').replace(',','.');
+if(clientPrice&&(o.client_amount==null||
+!Number(o.client_amount).toFixed(2).startsWith(clientPrice)))return false;
 
 return Object.entries(s.filters)
 .every(([i,value])=>
@@ -2541,6 +2546,11 @@ expenseState().search=value;
 renderFilteredExpenses();
 }
 
+function fgClientPriceFilter(value){
+expenseState().clientPrice=value;
+renderFilteredExpenses();
+}
+
 function fgDateFilter(key,value){
 expenseState()[key]=value;
 renderFilteredExpenses();
@@ -2590,6 +2600,12 @@ oninput="fgSearch(this.value)">
 <select id="fg-expense-category" onchange="fgSetFilter(1,this.value)">${expenseFilterOptions(1)}</select>
 </div>
 <div>
+<label for="fg-expense-client-price">Цена клиенту, AZN</label>
+<input id="fg-expense-client-price" type="text" inputmode="decimal"
+placeholder="Например, 324,00" value="${esc(s.clientPrice)}"
+oninput="fgClientPriceFilter(this.value)">
+</div>
+<div>
 <label for="fg-expense-status">Статус исполнения</label>
 <select id="fg-expense-status" onchange="fgSetFilter(15,this.value)">${expenseFilterOptions(15)}</select>
 </div>
@@ -2613,7 +2629,7 @@ onchange="fgDateFilter('to',this.value)">
 <details>
 <summary>Дополнительные фильтры</summary>
 <div class="formgrid">
-${expenseColumns.map((column,index)=>[1,3,15].includes(index)?'':`<div>
+${expenseColumns.map((column,index)=>[1,3,9,15].includes(index)?'':`<div>
 <label for="fg-extra-filter-${index}">${esc(column[0])}</label>
 <select id="fg-extra-filter-${index}" onchange="fgSetFilter(${index},this.value)">${expenseFilterOptions(index)}</select>
 </div>`).join('')}
@@ -3270,24 +3286,13 @@ ${supplierPaymentPanel()}
 <option value="date">По дате операции</option>
 </select></div>
 
-<div><label for="operation-filter-entered">Дата внесения</label>
-<input id="operation-filter-entered" type="date">
-<button type="button" class="light" onclick="showYesterdayOperations()">Вчера</button>
-</div>
+<div><button type="button" class="light" onclick="showYesterdayOperations()">Внесено вчера</button></div>
 
 <details class="full"><summary>Дополнительные фильтры</summary><div class="formgrid">
 <div><label for="operation-filter-from">Дата операции с</label>
 <input id="operation-filter-from" type="date"></div>
 <div><label for="operation-filter-to">Дата операции по</label>
 <input id="operation-filter-to" type="date"></div>
-<div><label for="operation-filter-description">Описание</label>
-<input id="operation-filter-description" type="search"></div>
-<div><label for="operation-filter-partner">Поставщик / заказчик</label>
-<input id="operation-filter-partner" type="search"></div>
-<div><label for="operation-filter-paid">Фактическая оплата, AZN</label>
-<input id="operation-filter-paid" type="text" inputmode="decimal"></div>
-<div><label for="operation-filter-status">Статус исполнения</label>
-<input id="operation-filter-status" type="search"></div>
 </div></details>
 <div class="actions full">
 <button type="button" class="light" onclick="el('operation-list-filters').reset();sortOperationList();filterOperationList()">Сбросить фильтры</button>
@@ -3302,8 +3307,10 @@ ${supplierPaymentPanel()}
 
 <thead>
 <tr>
-<th>Дата операции</th>
-<th>Дата внесения</th>
+<th scope="col"><label for="operation-filter-date">Дата операции</label>
+<input id="operation-filter-date" form="operation-list-filters" type="date" oninput="filterOperationList()"></th>
+<th scope="col"><label for="operation-filter-entered">Дата внесения</label>
+<input id="operation-filter-entered" form="operation-list-filters" type="date" oninput="filterOperationList()"></th>
 <th scope="col"><label for="operation-filter-project">Объект</label>
 <select id="operation-filter-project" form="operation-list-filters" onchange="filterOperationList()">
 <option value="">Все</option><option value="none">Без объекта</option>
@@ -3323,14 +3330,24 @@ ${projects.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</opti
 <option value="exchange_fee">Комиссия за обмен валюты</option>
 ${categories.map(item=>`<option value="id:${esc(item.id)}">${esc(item.name)}</option>`).join('')}
 </select></th>
-<th>Описание</th>
-<th>Поставщик / заказчик</th>
+<th scope="col"><label for="operation-filter-description">Описание</label>
+<input id="operation-filter-description" form="operation-list-filters" type="search" placeholder="Найти" oninput="filterOperationList()"></th>
+<th scope="col"><label for="operation-filter-partner">Поставщик / заказчик</label>
+<input id="operation-filter-partner" form="operation-list-filters" type="search" placeholder="Найти" oninput="filterOperationList()"></th>
 <th scope="col"><label for="operation-filter-amount">Сумма</label>
 <input id="operation-filter-amount" form="operation-list-filters" type="text"
 inputmode="decimal" placeholder="Любая" oninput="filterOperationList()" style="width:7rem"></th>
-<th>Фактическая оплата</th>
-<th>Статус исполнения</th>
-<th>Документы</th>
+<th scope="col"><label for="operation-filter-paid">Фактическая оплата</label>
+<input id="operation-filter-paid" form="operation-list-filters" type="text" inputmode="decimal" placeholder="Любая" style="width:7rem" oninput="filterOperationList()"></th>
+<th scope="col"><label for="operation-filter-status">Статус исполнения</label>
+<select id="operation-filter-status" form="operation-list-filters" onchange="filterOperationList()">
+<option value="">Все</option>
+${[...new Set(rows.filter(o=>o.operation_type==='expense').map(executionStatus))].map(status=>`<option>${esc(status)}</option>`).join('')}
+</select></th>
+<th scope="col"><label for="operation-filter-documents">Документы</label>
+<select id="operation-filter-documents" form="operation-list-filters" onchange="filterOperationList()">
+<option value="">Все</option><option value="yes">Есть</option><option value="no">Нет</option>
+</select></th>
 <th>Действия</th>
 </tr>
 </thead>
@@ -3342,6 +3359,7 @@ ${rows.map(o=>`
 <tr class="${executionClass(o)}" data-operation-type="${esc(o.operation_type)}"
 data-entry-id="${esc(o.origin_advance_id??o.origin_exchange_id??o.id)}"
 data-entry-created="${esc(o.created_at??'')}" data-entered-date="${esc(operationEntryDate(o.created_at))}" data-entry-date="${esc(o.operation_date??'')}"
+data-documents="${!['bank_fee','exchange_fee'].includes(o.cash_role)&&docsFor(o.id).length?'yes':'no'}"
 data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
 data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
 data-category="${['bank_fee','exchange_fee'].includes(o.cash_role)?o.cash_role:o.category_id==null?'none':'id:'+esc(o.category_id)}"
@@ -3449,6 +3467,9 @@ const filter=key=>val('operation-filter-'+key).trim().toLocaleLowerCase('ru');
 const from=filter('from');
 const to=filter('to');
 const entered=filter('entered');
+const exactDate=filter('date');
+const documents=filter('documents');
+const execution=filter('status');
 const amount=filter('amount').replace(/\s/g,'').replace(',','.');
 const paid=filter('paid').replace(/\s/g,'').replace(',','.');
 const status=el('operation-list-status');
@@ -3460,7 +3481,7 @@ exportButton.disabled=true;
 footer.hidden=true;
 return;
 }
-const textFilters=[['description',5],['partner',6],['status',9]]
+const textFilters=[['description',5],['partner',6]]
 .map(([key,index])=>[filter(key),index]);
 const rows=el('operation-list-rows').querySelectorAll('[data-operation-type]');
 const matched=[];
@@ -3473,9 +3494,11 @@ const matchesType=type==='office'||type==='non-office'
 const matches=matchesType&&
 (!project||row.dataset.project===project)&&(!category||row.dataset.category===category)&&
 (!from||date>=from)&&(!to||date<=to)&&
-(!entered||row.dataset.enteredDate===entered)&&
+(!entered||row.dataset.enteredDate===entered)&&(!exactDate||date===exactDate)&&
+(!documents||row.dataset.documents===documents)&&
+(!execution||row.cells[9].textContent.trim().toLocaleLowerCase('ru')===execution)&&
 (!amount||Number(row.dataset.amount).toFixed(2).startsWith(amount))&&
-(!paid||Number(row.dataset.paid)===Number(paid))&&
+(!paid||Number(row.dataset.paid).toFixed(2).startsWith(paid))&&
 textFilters.every(([query,index])=>row.cells[index].textContent.toLocaleLowerCase('ru').includes(query));
 row.hidden=!matches;
 if(matches)matched.push(row);
