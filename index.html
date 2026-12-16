@@ -7694,8 +7694,29 @@ selection.from,
 selection.to
 ).filter(o=>o.project_id!=null);
 
+const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
+const operationNames=operation=>[categoryName(operation.category_id),operation.description];
+const isSupervision=operation=>operationNames(operation).some(text=>supervisionName.test(text||''));
+const positionsByProject=new Map();
+for(const operation of rows.filter(row=>row.operation_type==='expense')){
+if(n(operation.client_amount)<=0)continue;
+const project=String(operation.project_id);
+if(!positionsByProject.has(project))positionsByProject.set(project,[]);
+positionsByProject.get(project).push(operation);
+}
+const supervisionPositions=new Set();
+for(const positions of positionsByProject.values()){
+const namedPositions=positions.filter(isSupervision);
+const candidates=namedPositions.length?namedPositions:positions.filter(operation=>
+operationNames(operation).some(text=>/^fg$/i.test(String(text??'').trim()))
+);
+for(const operation of namedPositions.length?namedPositions:candidates.length===1?candidates:[]){
+supervisionPositions.add(operation);
+}
+}
+
 const expenses=rows.filter(o=>
-o.operation_type==='expense');
+o.operation_type==='expense'&&!supervisionPositions.has(o));
 
 const incomes=rows.filter(o=>
 o.operation_type==='income');
@@ -7730,6 +7751,8 @@ const total=sum(expenses,'client_amount');
 const received=sum(incomes,'paid_amount');
 const spent=groups[0].total;
 const waiting=groups[1].total;
+const supervisionTotal=sum([...supervisionPositions],'client_amount');
+const settlement=summary([...expenses,...incomes]);
 
 return {
 selection,
@@ -7739,9 +7762,10 @@ total,
 received,
 spent,
 waiting,
+supervisionTotal,
 clientBalance:round(received-spent),
-balance:summary(rows).clientDebt,
-advance:summary(rows).clientAdvance,
+balance:settlement.clientDebt,
+advance:settlement.clientAdvance,
 missing:expenses.filter(o=>
 o.client_amount==null).length,
 title:selection.project
@@ -7772,7 +7796,8 @@ r.total],
 
 ['Осталось получить от заказчика',r.balance],
 
-...(forPrint?[]:[['Незачтённый аванс заказчика',r.advance]])
+...(forPrint?[]:[['Незачтённый аванс заказчика',r.advance],
+...(r.supervisionTotal>0?[['Авторский надзор (справочно)',r.supervisionTotal]]:[])])
 
 ];
 
@@ -7893,57 +7918,18 @@ const r=clientReportInfo();
 
 if(!r)return;
 
-const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
-const operationNames=operation=>[categoryName(operation.category_id),operation.description];
-const isSupervision=operation=>operationNames(operation).some(text=>supervisionName.test(text||''));
-const positionsByProject=new Map();
-for(const operation of r.groups.flatMap(group=>group.rows)){
-if(n(operation.client_amount)<=0)continue;
-const project=String(operation.project_id);
-if(!positionsByProject.has(project))positionsByProject.set(project,[]);
-positionsByProject.get(project).push(operation);
-}
-const supervisionPositions=new Set();
-for(const positions of positionsByProject.values()){
-const namedPositions=positions.filter(isSupervision);
-const candidates=namedPositions.length?namedPositions:positions.filter(operation=>
-operationNames(operation).some(text=>/^fg$/i.test(String(text??'').trim()))
-);
-if(candidates.length===1)supervisionPositions.add(candidates[0]);
-}
-
-function printData(fgRows){
-const clientGroups=r.groups.map(group=>{
-const rows=group.rows.filter(operation=>!fgRows.has(operation));
-return {...group,rows,total:sum(rows,'client_amount')};
-});
-const clientExpenses=clientGroups.flatMap(group=>group.rows);
-const fgTotal=sum([...fgRows],'client_amount');
-return {
-clientGroups,
-fgTotal,
-totals:{
-...r,
-total:sum(clientExpenses,'client_amount'),
-spent:clientGroups[0].total,
-waiting:clientGroups[1].total,
-clientBalance:round(r.received-clientGroups[0].total-fgTotal)
-}
-};
-}
-
-function printSummary(data){
-const supervisionRow=data.fgTotal>0?`
-<tr><td>Авторский надзор — Layihəyə Nəzarət Xidməti</td>
-<td><b>${money(data.fgTotal)}</b></td></tr>`:'';
-return clientTotals(data.totals,true).map(([label,amount],index)=>`
+function printSummary(){
+const supervisionRow=r.supervisionTotal>0?`
+<tr><td>Авторский надзор — Layihəyə Nəzarət Xidməti (справочно)</td>
+<td><b>${money(r.supervisionTotal)}</b></td></tr>`:'';
+return clientTotals(r,true).map(([label,amount],index)=>`
 ${index===1?supervisionRow:''}
 <tr style="background:${index===3?'#ffe2e2':index===2?'#e8f6ee':index===5?'#edf1f6':'white'};
 color:${index===3||(index===2&&amount<0)?'#a51d1d':'#18263b'}">
 <td>${esc(label)}</td><td><b>${money(amount)}</b></td>
 </tr>`).join('');
 }
-const initial=printData(supervisionPositions);
+
 
 const w=window.open('','_blank');
 
@@ -8089,10 +8075,10 @@ ${r.missing?`
 
 <table class="summary">
 
-<tbody id="client-print-totals">${printSummary(initial)}</tbody>
+<tbody id="client-print-totals">${printSummary()}</tbody>
 </table>
 
-<div id="client-print-groups">${initial.clientGroups.map(clientPrintTable).join('')}</div>
+<div id="client-print-groups">${r.groups.map(clientPrintTable).join('')}</div>
 
 <h3>Поступления от заказчика</h3>
 
