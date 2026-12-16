@@ -1674,8 +1674,17 @@ const s=summary(rows);
 const fgCategories=projectExpenseCategoryTotals(expenseRows()).filter(({name})=>isFgExpenseCategory(name));
 const fgExpense=fgCategories.length?sum(fgCategories,'amount'):null;
 const designEntries=rows.filter(row=>row.operation_type==='expense'&&!row.supplier_opening_debt&&
-categoryName(row.category_id).trim().toLocaleLowerCase('ru')==='дизайн'&&row.client_amount!=null);
-const designCost=sum(designEntries,'client_amount');
+isDesignCategory(row.category_id));
+const designIds=new Set(designEntries.map(row=>String(row.id)));
+const designReceipts=rows.filter(row=>row.operation_type==='income'&&
+(isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
+const hasDesignCost=designEntries.some(row=>row.client_amount!=null);
+const designCard=`<div class="card">
+<small>Дизайн</small>
+<div class="value ${designReceipts.length?'green':'muted'}">${designReceipts.length||hasDesignCost?money(sum(designReceipts,'paid_amount')):'Не указан'}</div>
+${designReceipts.length||hasDesignCost?'<small>Получено за дизайн</small>':''}
+${hasDesignCost?`<div><small>Стоимость клиенту — ${money(sum(designEntries,'client_amount'))}</small></div>`:''}
+</div>`;
 
 el('content').innerHTML=`
 <div class="actions">
@@ -1702,11 +1711,13 @@ onclick="printReport(false)">
 </div>
 
 <h2>${esc(p.name)}</h2>
-${summaryCards(s,{fgExpense,designCard:designEntries.length?metric('Дизайн',designCost):
-'<div class="card"><small>Дизайн</small><div class="value muted">Не указан</div></div>'})}
+${summaryCards(s,{fgExpense,designCard})}
 
 <div class="panel">
 <h3>Добавить доход или расход</h3>
+<div class="actions">
+<button type="button" class="light" onclick="startProjectDesignPayment()">Внести оплату за дизайн</button>
+</div>
 ${operationForm(true)}
 </div>
 
@@ -1793,6 +1804,30 @@ return categoryName(id).trim().toLocaleLowerCase('ru')==='дизайн';
 
 function isDesignProject(id){
 return / — дизайн$/iu.test(projectName(id));
+}
+
+function startProjectDesignPayment(){
+if(editingOperation!==null){
+notify('Сначала сохраните или отмените редактирование операции','error');
+return;
+}
+const category=categories.find(c=>c.type==='income'&&isDesignCategory(c.id))??
+categories.find(c=>!c.type&&isDesignCategory(c.id));
+if(!category){
+notify('Добавьте категорию «Дизайн» с типом «Доход»','error');
+return;
+}
+el('opType').value='income';
+el('op-exchange-mode').value='azn';
+operationType();
+el('opCategory').value=String(category.id);
+el('opDescription').value='Оплата за дизайн';
+el('opAmount').value='';
+el('opPaid').value='';
+el('opAmount').dataset.designPayment='true';
+syncCashAccount('opCashAccount');
+calculateOperation();
+el('opAmount').focus();
 }
 
 function isDesignReceipt(){
@@ -1959,7 +1994,7 @@ oninput="calculateUnits()">
 <label id="amountLabel">Общая сумма расхода</label>
 <input id="opAmount" type="number"
 min="0" step="0.01"
-oninput="calculateOperation()">
+oninput="if(this.dataset.designPayment&&isDesignReceipt())el('opPaid').value=this.value;calculateOperation()">
 </div>
 
 <div id="clientAmountField">
@@ -2387,6 +2422,7 @@ if(o?.purchase_batch_id){showPage('purchases');return;}
 if(!o)return;
 
 editingOperation=id;
+delete el('opAmount').dataset.designPayment;
 
 el('opType').value=o.operation_type;
 operationType();
