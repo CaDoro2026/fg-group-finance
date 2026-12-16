@@ -1665,6 +1665,18 @@ return names.map(name=>
 ).join('');
 }
 
+function isDesignIncomePlan(budget){
+return categories.some(category=>same(category.id,budget.category_id)&&
+category.type==='income'&&isDesignCategory(category.id));
+}
+
+function projectDesignReceipts(rows,projectId){
+const designIds=new Set(rows.filter(row=>row.operation_type==='expense'&&isDesignCategory(row.category_id))
+.map(row=>String(row.id)));
+return rows.filter(row=>row.operation_type==='income'&&
+(isDesignProject(projectId)||isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
+}
+
 function renderProjectDetail(){
 const p=projects.find(x=>same(x.id,activeProject));
 if(!p){
@@ -1677,12 +1689,17 @@ const rows=projectRows();
 const fgCategories=projectExpenseCategoryTotals(expenseRows()).filter(({name})=>isFgExpenseCategory(name));
 const fgExpense=fgCategories.length?sum(fgCategories,'amount'):null;
 const designEntries=rows.filter(row=>row.operation_type==='expense'&&isDesignCategory(row.category_id));
-const designIds=new Set(designEntries.map(row=>String(row.id)));
-const designReceipts=rows.filter(row=>row.operation_type==='income'&&
-(isDesignProject(p.id)||isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
+const designReceipts=projectDesignReceipts(rows,p.id);
 const designRows=new Set([...designEntries,...designReceipts]);
 const s=summary(isDesignProject(p.id)?rows:rows.filter(row=>!designRows.has(row)));
-const designCard=metric('Получено за дизайн',sum(designReceipts,'paid_amount'),'green');
+const designReceived=sum(designReceipts,'paid_amount');
+const designPlan=budgets.find(b=>same(b.project_id,p.id)&&isDesignIncomePlan(b));
+const designCard=designPlan?`<div class="card">
+<small>Получено за дизайн</small>
+<div class="value green">${money(designReceived)}</div>
+<div><small>По договору — ${money(designPlan.planned_amount)}</small></div>
+<div><small>Осталось получить — ${money(Math.max(0,round(n(designPlan.planned_amount)-designReceived)))}</small></div>
+</div>`:metric('Получено за дизайн',designReceived,'green');
 
 el('content').innerHTML=`
 <div class="actions">
@@ -5418,7 +5435,34 @@ btn.disabled=false;
 }
 }
 function renderBudgets(){
+const incomePlans=budgets.filter(isDesignIncomePlan);
 el('content').innerHTML=`
+<div class="panel">
+<h3>План поступлений за дизайн</h3>
+<div class="formgrid">
+<div><label for="designPlanProject">Объект</label><select id="designPlanProject">${projectOptions(null)}</select></div>
+<div><label for="designPlanAmount">Сумма по договору, AZN</label>
+<input id="designPlanAmount" type="number" min="0.01" step="0.01"></div>
+</div>
+<div class="actions"><button class="gold" onclick="saveBudget(this,true)">Сохранить план дизайна</button></div>
+<div class="table-wrap"><table>
+<thead><tr><th>Объект</th><th>По договору</th><th>Получено</th><th>Осталось получить</th><th>Действия</th></tr></thead>
+<tbody>${incomePlans.map(plan=>{
+const rows=operations.filter(o=>same(o.project_id,plan.project_id));
+const received=sum(projectDesignReceipts(rows,plan.project_id),'paid_amount');
+const remaining=Math.max(0,round(n(plan.planned_amount)-received));
+return `<tr>
+<td>${esc(projectName(plan.project_id))}</td>
+<td>${money(plan.planned_amount)}</td>
+<td class="green">${money(received)}</td>
+<td>${money(remaining)}</td>
+<td><button class="light" type="button" data-management-only
+onclick="editDesignIncomePlan(${Number(plan.id)})">Изменить</button></td>
+</tr>`;
+}).join('')||'<tr><td colspan="5">Нет планов поступлений за дизайн</td></tr>'}</tbody>
+</table></div>
+</div>
+
 <div class="panel">
 <h3>Добавить бюджет</h3>
 
@@ -5471,7 +5515,7 @@ onclick="saveBudget(this)">
 </thead>
 
 <tbody>
-${budgets.map(b=>{
+${budgets.filter(b=>!isDesignIncomePlan(b)).map(b=>{
 
 const rows=operations.filter(o=>
 o.operation_type==='expense'&&
@@ -5510,14 +5554,28 @@ data-management-only onclick="deleteRecord('project_budgets',${Number(b.id)})">
 </div>`;
 }
 
-async function saveBudget(btn){
+function editDesignIncomePlan(id){
+const plan=budgets.find(b=>same(b.id,id)&&isDesignIncomePlan(b));
+if(!plan)return;
+el('designPlanProject').value=String(plan.project_id);
+el('designPlanAmount').value=plan.planned_amount;
+el('designPlanAmount').focus();
+}
 
-const project=val('budgetProject');
-const category=val('budgetCategory');
-const amount=Number(val('budgetAmount'));
+async function saveBudget(btn,design=false){
 
-if(!project||!Number.isFinite(amount)||amount<=0){
-notify('Укажите объект и сумму бюджета','error');
+const project=val(design?'designPlanProject':'budgetProject');
+const existingPlan=design?budgets.find(b=>same(b.project_id,project)&&isDesignIncomePlan(b)):null;
+const designCategory=design?categories.find(c=>c.type==='income'&&isDesignCategory(c.id)):null;
+const category=design?(existingPlan?.category_id??designCategory?.id):val('budgetCategory');
+const amount=Number(val(design?'designPlanAmount':'budgetAmount'));
+if(design&&!category){
+notify('Добавьте категорию «Дизайн» с типом «Доход»','error');
+return;
+}
+
+if(!project||!Number.isFinite(amount)||round(amount)<=0){
+notify(design?'Укажите объект и сумму договора':'Укажите объект и сумму бюджета','error');
 return;
 }
 
@@ -5544,7 +5602,7 @@ const result=old
 if(result.error)throw result.error;
 
 await refresh();
-notify('Бюджет сохранён');
+notify(design?'План поступлений за дизайн сохранён':'Бюджет сохранён');
 
 }catch(e){
 notify(e.message,'error');
