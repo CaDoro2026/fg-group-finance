@@ -1670,7 +1670,6 @@ return;
 }
 
 const rows=projectRows();
-const s=summary(rows);
 const fgCategories=projectExpenseCategoryTotals(expenseRows()).filter(({name})=>isFgExpenseCategory(name));
 const fgExpense=fgCategories.length?sum(fgCategories,'amount'):null;
 const designEntries=rows.filter(row=>row.operation_type==='expense'&&!row.supplier_opening_debt&&
@@ -1678,6 +1677,9 @@ isDesignCategory(row.category_id));
 const designIds=new Set(designEntries.map(row=>String(row.id)));
 const designReceipts=rows.filter(row=>row.operation_type==='income'&&
 (isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
+const designRows=new Set([...designEntries,...designReceipts]);
+const repairRows=rows.filter(row=>!designRows.has(row));
+const s=summary(isDesignProject(p.id)?rows:repairRows);
 const hasDesignCost=designEntries.some(row=>row.client_amount!=null);
 const designCard=`<div class="card">
 <small>Дизайн</small>
