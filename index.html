@@ -4919,10 +4919,16 @@ const balance=balances.find(row=>same(row.account_id,account.id))?.balance;
 return balance==null?`<div class="card"><small>${esc(account.name)}</small><div class="value muted">Недоступен</div></div>`:
 metric(account.name,balance,balanceClass(balance));
 });
+const cardAccounts=accounts.filter(account=>account.payment_method==='Карта');
+const cardTotal=departmentCashBalance(cardAccounts);
+const cardSummary=cardAccounts.length?`<div class="card">
+<small>Карта · все кассы</small>
+<div class="value ${balanceClass(cardTotal)}">${cardTotal===null?'Недоступен':money(cardTotal)}</div>
+</div>`:'';
 const usd=loadErrors.some(error=>error.startsWith('dollar_movements:'))?null:dollarBalance();
 return `<h4>Текущие остатки по кассам</h4>
 <div class="cards cash-balance-cards">
-${groups.join('')}${other.join('')}
+${cardSummary}${groups.join('')}${other.join('')}
 <div class="card"><small>Касса USD</small>
 <div class="value ${balanceClass(usd)}">${usd===null?'Недоступен':dollarMoney(usd)}</div></div>
 </div>`;
