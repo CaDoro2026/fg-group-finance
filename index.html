@@ -2925,15 +2925,13 @@ data-management-only onclick="deleteOperation(this)">
 
 target.innerHTML=`
 <div class="cards" aria-label="Суммы расходов по выбранным фильтрам">
-${metric('Всего расходов по фильтру',t.cost)}
+${metric('Запланированные расходы',t.planned)}
+${metric('Фактически оплачено',t.paid)}
 ${byCategory.filter(({name})=>!isFgExpenseCategory(name)).map(({name,amount})=>metric(name,round(amount))).join('')}
 </div>
 <div class="notice">
 Показано: <b>${rows.length}</b>
 из ${expenseRows().length} расходов
-<br>
-Запланировано:
-<b class="red">${money(t.planned)}</b>
 <br>
 Выполнено:
 <b class="green">${money(t.completed)}</b>
