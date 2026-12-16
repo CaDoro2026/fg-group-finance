@@ -1672,21 +1672,13 @@ return;
 const rows=projectRows();
 const fgCategories=projectExpenseCategoryTotals(expenseRows()).filter(({name})=>isFgExpenseCategory(name));
 const fgExpense=fgCategories.length?sum(fgCategories,'amount'):null;
-const designEntries=rows.filter(row=>row.operation_type==='expense'&&!row.supplier_opening_debt&&
-isDesignCategory(row.category_id));
+const designEntries=rows.filter(row=>row.operation_type==='expense'&&isDesignCategory(row.category_id));
 const designIds=new Set(designEntries.map(row=>String(row.id)));
 const designReceipts=rows.filter(row=>row.operation_type==='income'&&
-(isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
+(isDesignProject(p.id)||isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
 const designRows=new Set([...designEntries,...designReceipts]);
-const repairRows=rows.filter(row=>!designRows.has(row));
-const s=summary(isDesignProject(p.id)?rows:repairRows);
-const hasDesignCost=designEntries.some(row=>row.client_amount!=null);
-const designCard=`<div class="card">
-<small>Дизайн</small>
-<div class="value ${designReceipts.length?'green':'muted'}">${designReceipts.length||hasDesignCost?money(sum(designReceipts,'paid_amount')):'Не указан'}</div>
-${designReceipts.length||hasDesignCost?'<small>Получено за дизайн</small>':''}
-${hasDesignCost?`<div><small>Стоимость клиенту — ${money(sum(designEntries,'client_amount'))}</small></div>`:''}
-</div>`;
+const s=summary(isDesignProject(p.id)?rows:rows.filter(row=>!designRows.has(row)));
+const designCard=metric('Получено за дизайн',sum(designReceipts,'paid_amount'),'green');
 
 el('content').innerHTML=`
 <div class="actions">
@@ -1718,7 +1710,7 @@ ${summaryCards(s,{fgExpense,designCard})}
 <div class="panel">
 <h3>Добавить доход или расход</h3>
 <div class="actions">
-<button type="button" class="light" onclick="startProjectDesignPayment()">Внести оплату за дизайн</button>
+<button type="button" class="light" onclick="startDesignPayment()">Внести оплату за дизайн</button>
 </div>
 ${operationForm(true)}
 </div>
@@ -1808,7 +1800,7 @@ function isDesignProject(id){
 return / — дизайн$/iu.test(projectName(id));
 }
 
-function startProjectDesignPayment(){
+function startDesignPayment(){
 if(editingOperation!==null){
 notify('Сначала сохраните или отмените редактирование операции','error');
 return;
@@ -1829,7 +1821,7 @@ el('opPaid').value='';
 el('opAmount').dataset.designPayment='true';
 syncCashAccount('opCashAccount');
 calculateOperation();
-el('opAmount').focus();
+el(currentPage==='projects'?'opAmount':'opProject').focus();
 }
 
 function isDesignReceipt(){
@@ -2231,7 +2223,13 @@ const zeroCostCharge=expense&&!officeExpense&&Boolean(project)&&val('opAmount')!
 amount===0&&client>0&&paid===0;
 const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
 const cashAccount=advance||zeroCostCharge?'':val('opCashAccount');
-if(paid>0&&isDesignReceipt()&&!departmentCashAccounts('Дизайн')
+const designReceipt=isDesignReceipt();
+if(designReceipt&&!project){
+showSaveError('Выберите объект, по которому получена оплата за дизайн.');
+el('opProject').focus();
+return;
+}
+if(paid>0&&designReceipt&&!departmentCashAccounts('Дизайн')
 .some(a=>same(a.id,cashAccount)&&a.payment_method===val('opMethod'))){
 showSaveError('Для оплаты дизайна выберите счёт кассы «Дизайн» по способу оплаты.');
 return;
@@ -3570,6 +3568,9 @@ data-management-only onclick="deleteOperation(this)">
 </div>
 <div class="panel" id="operation-entry" tabindex="-1">
 <h3>Добавить доход или расход</h3>
+<div class="actions">
+<button type="button" class="light" onclick="startDesignPayment()">Внести оплату за дизайн</button>
+</div>
 ${operationForm(false)}
 </div>`;
 
@@ -7731,12 +7732,16 @@ selection.project,
 selection.from,
 selection.to
 ).filter(o=>o.project_id!=null);
+const designChargeIds=new Set(operations.filter(o=>o.operation_type==='expense'&&
+isDesignCategory(o.category_id)).map(o=>String(o.id)));
+const reportOperations=rows.filter(o=>isDesignProject(o.project_id)||
+(!isDesignCategory(o.category_id)&&!designChargeIds.has(String(o.client_charge_id))));
 
 const supervisionName=/авторск[а-яё]*\s+надзор|layihəyə\s+nəzarət/iu;
 const operationNames=operation=>[categoryName(operation.category_id),operation.description];
 const isSupervision=operation=>operationNames(operation).some(text=>supervisionName.test(text||''));
 const positionsByProject=new Map();
-for(const operation of rows.filter(row=>row.operation_type==='expense')){
+for(const operation of reportOperations.filter(row=>row.operation_type==='expense')){
 if(n(operation.client_amount)<=0)continue;
 const project=String(operation.project_id);
 if(!positionsByProject.has(project))positionsByProject.set(project,[]);
@@ -7753,10 +7758,10 @@ supervisionPositions.add(operation);
 }
 }
 
-const expenses=rows.filter(o=>
+const expenses=reportOperations.filter(o=>
 o.operation_type==='expense'&&!supervisionPositions.has(o));
 
-const incomes=rows.filter(o=>
+const incomes=reportOperations.filter(o=>
 o.operation_type==='income');
 
 const groups=[
