@@ -39,17 +39,6 @@ label{display:block;font-size:13px;color:#68788c;margin-bottom:6px}
 .nav button.active,.nav button:hover{background:#30445f}
 .main{margin-left:245px;padding:25px}
 .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}
-.project-overview{margin:0 0 24px;padding:clamp(14px,2.2vw,26px);border:1px solid #dce3ed;border-radius:18px;background:#f7f9fc}
-.project-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
-.project-header h2,.project-header .actions{margin:0}
-.project-group + .project-group{margin-top:18px}
-.project-group h3{margin:0 0 9px;font-size:15px}
-.project-group .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));margin:0;gap:10px}
-.project-group .card{min-width:0;margin:0;padding:14px 16px;border-top:3px solid #b2c0d1}
-.project-group .value{font-size:clamp(17px,1.65vw,24px);line-height:1.2;font-variant-numeric:tabular-nums}
-.project-balance .card{background:#eef5ff;border-top-color:#365b87}
-.project-costs .card{border-top-color:#bb9954}
-.project-settlements .card{border-top-color:#8796ac}
 .card,.panel{background:white;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
 .card-link{display:block;color:inherit;text-decoration:none}
 .card-link .value{text-decoration:underline}
@@ -562,7 +551,7 @@ const projectMetrics=[
 ['completed','Выполненные расходы','green']
 ];
 
-function summaryCards(s,{dashboard=false,fgExpense=null}={}){
+function summaryCards(s,{dashboard=false,fgExpense=null,designCard=''}={}){
 return `<div class="cards">
 ${dashboard?'':metric('Поступления',s.received,'green')}
 ${fgExpense===null?'':metric('FG',fgExpense)}
@@ -577,6 +566,7 @@ return !dashboard&&index===1
 +metric('Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
 :card;
 }).join('')}
+${designCard}
 </div>`;
 }
 
@@ -1598,6 +1588,14 @@ el('content').innerHTML=`
 <label for="newProjectName">Название объекта</label>
 <input id="newProjectName">
 </div>
+<div>
+<label for="newProjectType">Направление</label>
+<select id="newProjectType">
+<option value="">Без направления</option>
+<option value="Ремонт">Ремонт</option>
+<option value="Дизайн">Дизайн</option>
+</select>
+</div>
 </div>
 <div class="actions">
 <button class="gold" onclick="saveProject(this)">
@@ -1613,13 +1611,15 @@ ${cashPeoplePanel()}`;
 }
 
 async function saveProject(btn){
-const name=val('newProjectName').trim();
-if(!name){
+const objectName=val('newProjectName');
+if(!objectName){
 notify('Введите название объекта','error');
 return;
 }
 btn.disabled=true;
 try{
+const direction=val('newProjectType');
+const name=direction?`${objectName} — ${direction}`:objectName;
 const {error}=await db.from('projects').insert({name});
 if(error)throw error;
 await refresh();
@@ -1678,9 +1678,6 @@ categoryName(row.category_id).trim().toLocaleLowerCase('ru')==='дизайн'&&r
 const designCost=sum(designEntries,'client_amount');
 
 el('content').innerHTML=`
-<section class="project-overview" aria-label="Финансы проекта">
-<header class="project-header">
-<h2>${esc(p.name)}</h2>
 <div class="actions">
 <button class="light"
 onclick="activeProject=null;showPage('projects')">
@@ -1704,35 +1701,9 @@ onclick="printReport(false)">
 </button>
 </div>
 
-</header>
-<section class="project-group project-balance">
-<h3>Движение денег</h3>
-<div class="cards">
-${metric('Поступления',s.received,'green')}
-${metric('Фактически оплачено',s.paid)}
-${metric('Остаток денег',s.balance,s.balance<0?'red':'green')}
-</div>
-</section>
-<section class="project-group project-costs">
-<h3>Расходы и прибыль</h3>
-<div class="cards">
-${metric('Запланированные расходы',s.planned,'red')}
-${metric('Выполненные расходы',s.completed,'green')}
-${fgExpense===null?'':metric('FG',fgExpense)}
-${metric('Расчётная прибыль',s.profit)}
-</div>
-</section>
-<section class="project-group project-settlements">
-<h3>Расчёты с заказчиком и поставщиками</h3>
-<div class="cards">
-${metric('Стоимость клиенту',s.client)}
-${designEntries.length?metric('Дизайн',designCost):'<div class="card"><small>Дизайн</small><div class="value muted">Не указан</div></div>'}
-${metric('Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')}
-${metric('Долг заказчика',s.clientDebt,'red')}
-${metric('Долг поставщикам',s.supplierDebt,'red')}
-</div>
-</section>
-</section>
+<h2>${esc(p.name)}</h2>
+${summaryCards(s,{fgExpense,designCard:designEntries.length?metric('Дизайн',designCost):
+'<div class="card"><small>Дизайн</small><div class="value muted">Не указан</div></div>'})}
 
 <div class="panel">
 <h3>Добавить доход или расход</h3>
@@ -1816,6 +1787,22 @@ ${accountOptions()}
 </select></div>`;
 }
 
+function isDesignCategory(id){
+return categoryName(id).trim().toLocaleLowerCase('ru')==='дизайн';
+}
+
+function isDesignProject(id){
+return / — дизайн$/iu.test(projectName(id));
+}
+
+function isDesignReceipt(){
+const receipt=operations.find(o=>same(o.id,editingOperation));
+const charge=receipt?.client_charge_id==null?null:operations.find(o=>same(o.id,receipt.client_charge_id));
+const project=currentPage==='projects'?activeProject:val('opProject');
+return val('opType')==='income'&&(isDesignProject(project)||
+isDesignCategory(val('opCategory'))||isDesignCategory(charge?.category_id));
+}
+
 function syncCashAccount(id,selected){
 const select=el(id);
 if(!select)return;
@@ -1824,10 +1811,13 @@ const advance=select.dataset.advance&&val(select.dataset.advance);
 select.disabled=Boolean(advance);
 el(id+'Field').classList.toggle('hidden',Boolean(advance));
 const current=selected??select.value;
+const designOnly=select.dataset.designCash==='true'||(id==='opCashAccount'&&isDesignReceipt());
+const eligible=(designOnly?departmentCashAccounts('Дизайн'):accounts).filter(a=>a.payment_method===method);
 select.innerHTML='<option value="">Выберите кассовый счёт</option>'+
-accounts.filter(a=>a.payment_method===method).map(a=>
+eligible.map(a=>
 `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
 select.value=advance?'':current;
+if(!advance&&designOnly&&!select.value&&eligible.length===1)select.value=String(eligible[0].id);
 }
 
 function operationForm(inProject=false){
@@ -1849,14 +1839,14 @@ return `
 
 <div class="${inProject?'hidden':''}">
 <label>Объект</label>
-<select id="opProject" onchange="calculateOperation()">
+<select id="opProject" onchange="syncCashAccount('opCashAccount');calculateOperation()">
 ${projectOptions(activeProject)}
 </select>
 </div>
 
 <div>
 <label>Категория</label>
-<select id="opCategory">
+<select id="opCategory" onchange="syncCashAccount('opCashAccount')">
 ${categoryOptions('expense')}
 </select>
 </div>
@@ -2204,6 +2194,11 @@ const zeroCostCharge=expense&&!officeExpense&&Boolean(project)&&val('opAmount')!
 amount===0&&client>0&&paid===0;
 const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
 const cashAccount=advance||zeroCostCharge?'':val('opCashAccount');
+if(paid>0&&isDesignReceipt()&&!departmentCashAccounts('Дизайн')
+.some(a=>same(a.id,cashAccount)&&a.payment_method===val('opMethod'))){
+showSaveError('Для оплаты дизайна выберите счёт кассы «Дизайн» по способу оплаты.');
+return;
+}
 const bankFeePercent=operationSupportsCardFee()?Number(val('op-card-fee')):0;
 if(!Number.isFinite(bankFeePercent)||bankFeePercent<0||bankFeePercent>100||
 Math.round(bankFeePercent*10000)/10000!==bankFeePercent){
@@ -3220,6 +3215,7 @@ onclick="fgClosePayment()">
 </div>`;
 
 document.body.appendChild(modal);
+el('fgPaymentAccount').dataset.designCash=String(isDesignProject(o.project_id)||isDesignCategory(o.category_id));
 syncCashAccount('fgPaymentAccount');
 }
 
@@ -3261,6 +3257,10 @@ if(!canReceiveClientPayment(o)){
 throw new Error('По этой позиции нет доступной оплаты от клиента');
 }
 
+if((isDesignProject(o.project_id)||isDesignCategory(o.category_id))&&!departmentCashAccounts('Дизайн')
+.some(a=>same(a.id,cashAccount)&&a.payment_method===method)){
+throw new Error('Для оплаты дизайна выберите счёт кассы «Дизайн».');
+}
 const outstanding=clientOutstanding(o);
 
 if(round(amount)>outstanding){
