@@ -5438,32 +5438,6 @@ function renderBudgets(){
 const incomePlans=budgets.filter(isDesignIncomePlan);
 el('content').innerHTML=`
 <div class="panel">
-<h3>План поступлений за дизайн</h3>
-<div class="formgrid">
-<div><label for="designPlanProject">Объект</label><select id="designPlanProject">${projectOptions(null)}</select></div>
-<div><label for="designPlanAmount">Сумма по договору, AZN</label>
-<input id="designPlanAmount" type="number" min="0.01" step="0.01"></div>
-</div>
-<div class="actions"><button class="gold" onclick="saveBudget(this,true)">Сохранить план дизайна</button></div>
-<div class="table-wrap"><table>
-<thead><tr><th>Объект</th><th>По договору</th><th>Получено</th><th>Осталось получить</th><th>Действия</th></tr></thead>
-<tbody>${incomePlans.map(plan=>{
-const rows=operations.filter(o=>same(o.project_id,plan.project_id));
-const received=sum(projectDesignReceipts(rows,plan.project_id),'paid_amount');
-const remaining=Math.max(0,round(n(plan.planned_amount)-received));
-return `<tr>
-<td>${esc(projectName(plan.project_id))}</td>
-<td>${money(plan.planned_amount)}</td>
-<td class="green">${money(received)}</td>
-<td>${money(remaining)}</td>
-<td><button class="light" type="button" data-management-only
-onclick="editDesignIncomePlan(${Number(plan.id)})">Изменить</button></td>
-</tr>`;
-}).join('')||'<tr><td colspan="5">Нет планов поступлений за дизайн</td></tr>'}</tbody>
-</table></div>
-</div>
-
-<div class="panel">
 <h3>Добавить бюджет</h3>
 
 <div class="formgrid">
@@ -5478,6 +5452,7 @@ ${projectOptions(null)}
 <label>Категория</label>
 <select id="budgetCategory">
 ${categoryOptions('expense')}
+<option value="design-income">Дизайн — план поступлений</option>
 </select>
 </div>
 
@@ -5494,6 +5469,26 @@ onclick="saveBudget(this)">
 Сохранить бюджет
 </button>
 </div>
+</div>
+
+<div class="panel">
+<h3>План поступлений за дизайн</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Объект</th><th>По договору</th><th>Получено</th><th>Осталось получить</th><th>Действия</th></tr></thead>
+<tbody>${incomePlans.map(plan=>{
+const rows=operations.filter(o=>same(o.project_id,plan.project_id));
+const received=sum(projectDesignReceipts(rows,plan.project_id),'paid_amount');
+const remaining=Math.max(0,round(n(plan.planned_amount)-received));
+return `<tr>
+<td>${esc(projectName(plan.project_id))}</td>
+<td>${money(plan.planned_amount)}</td>
+<td class="green">${money(received)}</td>
+<td>${money(remaining)}</td>
+<td><button class="light" type="button" data-management-only
+onclick="editDesignIncomePlan(${Number(plan.id)})">Изменить</button></td>
+</tr>`;
+}).join('')||'<tr><td colspan="5">Нет планов поступлений за дизайн</td></tr>'}</tbody>
+</table></div>
 </div>
 
 <div class="panel">
@@ -5557,18 +5552,21 @@ data-management-only onclick="deleteRecord('project_budgets',${Number(b.id)})">
 function editDesignIncomePlan(id){
 const plan=budgets.find(b=>same(b.id,id)&&isDesignIncomePlan(b));
 if(!plan)return;
-el('designPlanProject').value=String(plan.project_id);
-el('designPlanAmount').value=plan.planned_amount;
-el('designPlanAmount').focus();
+el('budgetProject').value=String(plan.project_id);
+el('budgetCategory').value='design-income';
+el('budgetAmount').value=plan.planned_amount;
+el('budgetAmount').focus();
 }
 
-async function saveBudget(btn,design=false){
+async function saveBudget(btn){
 
-const project=val(design?'designPlanProject':'budgetProject');
+const project=val('budgetProject');
+const selectedCategory=val('budgetCategory');
+const design=selectedCategory==='design-income';
 const existingPlan=design?budgets.find(b=>same(b.project_id,project)&&isDesignIncomePlan(b)):null;
 const designCategory=design?categories.find(c=>c.type==='income'&&isDesignCategory(c.id)):null;
-const category=design?(existingPlan?.category_id??designCategory?.id):val('budgetCategory');
-const amount=Number(val(design?'designPlanAmount':'budgetAmount'));
+const category=design?(existingPlan?.category_id??designCategory?.id):selectedCategory;
+const amount=Number(val('budgetAmount'));
 if(design&&!category){
 notify('Добавьте категорию «Дизайн» с типом «Доход»','error');
 return;
