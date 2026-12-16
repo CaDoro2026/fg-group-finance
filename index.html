@@ -4895,7 +4895,23 @@ total:round(opening+received-paid),databaseTotal:departmentCashBalance(matching)
 };
 }
 
-function cashBalanceCards(){
+function cashBalanceCards(matching){
+if(matching){
+const methods=[['Наличные','Наличные'],['Карта','Карта'],['Банковский перевод','Банк']];
+return `<h4>Текущие остатки</h4>
+<div class="cards cash-balance-cards">
+${methods.map(([method,label])=>{
+const accountsForMethod=matching.filter(account=>account.payment_method===method);
+if(!accountsForMethod.length){
+return `<div class="card"><small>${label}</small><div class="value muted">Нет счёта</div></div>`;
+}
+const balance=departmentCashBalance(accountsForMethod);
+return balance===null?`<div class="card"><small>${label}</small><div class="value muted">Недоступен</div></div>`:
+metric(label,balance,balance<0?'red':'green');
+}).join('')}
+</div>`;
+}
+
 const knownAccounts=new Set();
 const balanceClass=value=>value==null?'muted':value<0?'red':'green';
 const groups=cashDepartmentLinks.map(([name,href])=>{
@@ -4967,7 +4983,7 @@ ${openingRows.length?`<details>
 <summary>Начальные остатки по кассам</summary>
 <ul>${openingRows.map(a=>`<li>${esc(a.name)} — ${money(a.opening_balance)}</li>`).join('')}</ul>
 </details>`:''}
-${cashBalanceCards()}
+${cashBalanceCards(department?matched:null)}
 <form id="cash-filters" oninput="filterCashBreakdown()" onsubmit="event.preventDefault();filterCashBreakdown()">
 <div class="formgrid">
 <div><label for="cash-date-from">Дата с</label><input type="date" id="cash-date-from"></div>
