@@ -6821,8 +6821,27 @@ const rows=transfers.filter(t=>inPeriod(t.transfer_date)).sort(byDate('transfer_
 const transferred=sum(rows,'amount');
 const fees=sum(rows,'fee_amount');
 const debited=round(transferred+fees);
+const byAccount=new Map();
+for(const transfer of rows){
+const fromKey=String(transfer.from_account_id);
+const toKey=String(transfer.to_account_id);
+if(!byAccount.has(fromKey))byAccount.set(fromKey,{sent:0,received:0,fee:0});
+if(!byAccount.has(toKey))byAccount.set(toKey,{sent:0,received:0,fee:0});
+const source=byAccount.get(fromKey);
+source.sent+=n(transfer.amount);
+source.fee+=n(transfer.fee_amount);
+byAccount.get(toKey).received+=n(transfer.amount);
+}
+const accountTotals=[...byAccount].map(([id,{sent,received,fee}])=>
+[accountName(id),round(sent),round(received),round(fee),round(sent+fee)])
+.sort((a,b)=>a[0].localeCompare(b[0],'ru'));
 return {
 title:'Переводы между кассами',
+transferAccountTotals:[
+['Кассовый счёт','Переведено из кассы, AZN','Получено в кассу, AZN','Комиссия, AZN','Всего списано, AZN'],
+...accountTotals,
+['Итого',transferred,transferred,fees,debited]
+],
 headings:['Дата','Из кассы','В кассу','Способ оплаты','Комментарий','Переведено, AZN','Комиссия, AZN','Списано, AZN'],
 rows:rows.map(t=>reportRow([t.transfer_date,accountName(t.from_account_id),
 accountName(t.to_account_id),t.payment_method,t.comment,n(t.amount),n(t.fee_amount),round(n(t.amount)+n(t.fee_amount))],t,'transfer')),
@@ -7024,6 +7043,9 @@ statement.headings,...statement.rows,statement.totals,
 ]);
 delete workbook.Sheets[statement.title]['!autofilter'];
 }else{
+if(statement.transferAccountTotals){
+addExcelSheet(workbook,'Сводка по кассам',statement.transferAccountTotals);
+}
 addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
 if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги периода',statement.summary);
 }
