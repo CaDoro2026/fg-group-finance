@@ -39,6 +39,10 @@ label{display:block;font-size:13px;color:#68788c;margin-bottom:6px}
 .nav button.active,.nav button:hover{background:#30445f}
 .main{margin-left:245px;padding:25px}
 .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}
+.cash-balance-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));margin-top:8px}
+.cash-balance-cards .card{margin:0}
+.cash-balance-accounts{display:grid;gap:6px;margin:12px 0 0;padding:10px 0 0;list-style:none;border-top:1px solid var(--border);font-size:13px}
+.cash-balance-accounts li{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 8px}
 .card,.panel{background:white;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
 .card-link{display:block;color:inherit;text-decoration:none}
 .card-link .value{text-decoration:underline}
@@ -4891,6 +4895,39 @@ total:round(opening+received-paid),databaseTotal:departmentCashBalance(matching)
 };
 }
 
+function cashBalanceCards(){
+const knownAccounts=new Set();
+const balanceClass=value=>value==null?'muted':value<0?'red':'green';
+const groups=cashDepartmentLinks.map(([name,href])=>{
+const matching=departmentCashAccounts(name);
+if(!matching.length)return '';
+for(const account of matching)knownAccounts.add(String(account.id));
+const total=departmentCashBalance(matching);
+return `<div class="card">
+<a class="project-link" href="${href}" data-department="${esc(name)}"
+onclick="if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey)openCashBreakdown(event,this.dataset.department)">${esc(name)}</a>
+<div class="value ${balanceClass(total)}">${total===null?'Недоступен':money(total)}</div>
+<ul class="cash-balance-accounts">${matching.map(account=>{
+const balance=balances.find(row=>same(row.account_id,account.id))?.balance;
+return `<li><span>${esc(account.payment_method||account.name)}</span>
+<strong class="${balanceClass(balance)}">${balance==null?'—':money(balance)}</strong></li>`;
+}).join('')}</ul>
+</div>`;
+});
+const other=accounts.filter(account=>!knownAccounts.has(String(account.id))).map(account=>{
+const balance=balances.find(row=>same(row.account_id,account.id))?.balance;
+return balance==null?`<div class="card"><small>${esc(account.name)}</small><div class="value muted">Недоступен</div></div>`:
+metric(account.name,balance,balanceClass(balance));
+});
+const usd=loadErrors.some(error=>error.startsWith('dollar_movements:'))?null:dollarBalance();
+return `<h4>Текущие остатки по кассам</h4>
+<div class="cards cash-balance-cards">
+${groups.join('')}${other.join('')}
+<div class="card"><small>Касса USD</small>
+<div class="value ${balanceClass(usd)}">${usd===null?'Недоступен':dollarMoney(usd)}</div></div>
+</div>`;
+}
+
 function cashBreakdown(){
 const department=activeCashDepartment;
 const combined=companyCash();
@@ -4924,6 +4961,7 @@ ${openingRows.length?`<details>
 <summary>Начальные остатки по кассам</summary>
 <ul>${openingRows.map(a=>`<li>${esc(a.name)} — ${money(a.opening_balance)}</li>`).join('')}</ul>
 </details>`:''}
+${cashBalanceCards()}
 <form id="cash-filters" oninput="filterCashBreakdown()" onsubmit="event.preventDefault();filterCashBreakdown()">
 <div class="formgrid">
 <div><label for="cash-date-from">Дата с</label><input type="date" id="cash-date-from"></div>
@@ -5179,9 +5217,10 @@ el('content').innerHTML=`
 
 <div>
 <label>Из какой кассы</label>
-<select id="transferFrom">
+<select id="transferFrom" onchange="updateTransferFee()">
 ${accountOptions()}
 </select>
+<p id="transferAvailable" class="muted" aria-live="polite"></p>
 </div>
 
 <div>
@@ -5287,10 +5326,19 @@ return ['Карта','Банковский перевод'].includes(val('transf
 function updateTransferFee(){
 const enabled=transferSupportsFee();
 el('transferFeeField').classList.toggle('hidden',!enabled);
-if(!enabled)return;
 const amount=round(n(val('transferAmount')));
-const fee=round(amount*n(val('transferFeePercent'))/100);
-el('transferFeeTotal').textContent='Комиссия '+money(fee)+' · Всего спишется '+money(round(amount+fee));
+const fee=enabled?round(amount*n(val('transferFeePercent'))/100):0;
+const required=round(amount+fee);
+el('transferFeeTotal').textContent='Комиссия '+money(fee)+' · Всего спишется '+money(required);
+
+const from=val('transferFrom');
+const balance=balances.find(row=>same(row.account_id,from))?.balance;
+const status=el('transferAvailable');
+const shortfall=balance!=null&&editingTransfer===null&&amount>0
+?Math.max(0,round(required-n(balance))):0;
+status.classList.toggle('red',shortfall>0);
+status.textContent=!from?'':balance==null?'Остаток выбранного счёта недоступен':
+'Остаток выбранного счёта '+money(balance)+(shortfall?' · Не хватает '+money(shortfall):'');
 }
 
 async function saveTransfer(btn){
