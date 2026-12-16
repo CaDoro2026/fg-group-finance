@@ -6820,12 +6820,24 @@ totals:['Итого','','','','','',sum(fees,'paid_amount')]
 }
 case 'transfers':{
 const rows=transfers.filter(t=>inPeriod(t.transfer_date)).sort(byDate('transfer_date'));
+const transferred=sum(rows,'amount');
+const fees=sum(rows,'fee_amount');
+const debited=round(transferred+fees);
 return {
 title:'Переводы между кассами',
-headings:['Дата','Из кассы','В кассу','Способ оплаты','Комментарий','Переведено, AZN'],
+headings:['Дата','Из кассы','В кассу','Способ оплаты','Комментарий','Переведено, AZN','Комиссия, AZN','Списано, AZN'],
 rows:rows.map(t=>reportRow([t.transfer_date,accountName(t.from_account_id),
-accountName(t.to_account_id),t.payment_method,t.comment,n(t.amount)],t,'transfer')),
-totals:['Итого','','','','',sum(rows,'amount')]
+accountName(t.to_account_id),t.payment_method,t.comment,n(t.amount),n(t.fee_amount),round(n(t.amount)+n(t.fee_amount))],t,'transfer')),
+totals:['Итого','','','','',transferred,fees,debited],
+summary:[
+['Показатель','Значение'],
+['Дата с',from||'Без ограничения'],
+['Дата по',to||'Без ограничения'],
+['Количество переводов',rows.length],
+['Всего переведено, AZN',transferred],
+['Комиссия, AZN',fees],
+['Всего списано, AZN',debited]
+]
 };
 }
 }
