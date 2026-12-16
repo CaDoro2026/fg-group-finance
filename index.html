@@ -3531,6 +3531,7 @@ o.cash_role==='advance_expense'?'Под отчёт':o.cash_account_id==null?'К�
 o.cash_role==='transfer'?'—':o.purchase_is_payment?`<button class="light" type="button" onclick="showPage('purchases')">Закупки</button>`:
 o.cash_role==='dollar_exchange'?`<button class="light" type="button" onclick="showPage('dollar')">Касса USD</button>`:
 o.origin_expense_id!=null?`<button class="light" type="button" data-management-only onclick="editOperation(${Number(o.origin_expense_id)})">Открыть расход</button>`:
+o.origin_transfer_id!=null?`<button class="light" type="button" onclick="showPage('transfers')">Переводы</button>`:
 o.cash_role==='bank_fee'?`<button class="light" type="button" data-advance-id="${esc(o.origin_advance_id)}"
 onclick="openAdvanceFee(this.dataset.advanceId)">Открыть выдачу</button>`:o.cash_role==='exchange_fee'?
 (o.origin_exchange_id==null?`<button class="light" type="button" onclick="showPage('dollar')">Открыть кассу USD</button>`:
@@ -3727,16 +3728,24 @@ XLSX.writeFile(wb,'Операции — '+filename+' — '+today()+'.xlsx');
 }
 
 function bankFeeOperations(){
-return [...cashEntries.filter(o=>o.cash_role==='advance'),...operations]
+const operationFees=[...cashEntries.filter(o=>o.cash_role==='advance'),...operations]
 .filter(o=>o.operation_type==='expense'&&n(o.bank_fee_amount)>0).map(o=>({
 id:'bank-fee-'+o.id,origin_advance_id:o.cash_role==='advance'?o.id:null,
 origin_expense_id:o.cash_role==='advance'?null:o.id,project_id:o.project_id,operation_date:o.operation_date,created_at:o.created_at,
 operation_type:'expense',cash_role:'bank_fee',cash_account_id:o.cash_account_id,
 amount:n(o.bank_fee_amount),paid_amount:n(o.bank_fee_amount),client_amount:0,work_status:'completed',
-partner_name:o.partner_name,
+partner_name:o.partner_name,fee_percent:o.bank_fee_percent,
 description:(o.cash_role==='advance'?'Комиссия за выдачу под отчёт':'Комиссия за оплату картой')+
 ' ('+n(o.bank_fee_percent)+'%) · '+(o.cash_role==='advance'?o.partner_name:o.description)
 }));
+const transferFees=transfers.filter(t=>n(t.fee_amount)>0).map(t=>({
+id:'transfer-fee-'+t.id,origin_transfer_id:t.id,operation_date:t.transfer_date,
+created_at:t.created_at,operation_type:'expense',cash_role:'bank_fee',
+cash_account_id:t.from_account_id,amount:n(t.fee_amount),paid_amount:n(t.fee_amount),
+fee_percent:t.fee_percent,work_status:'completed',
+description:'Комиссия за перевод ('+n(t.fee_percent)+'%) · '+accountName(t.from_account_id)+' → '+accountName(t.to_account_id)
+}));
+return [...operationFees,...transferFees];
 }
 
 function exchangeFeeOperations(){
@@ -3744,6 +3753,7 @@ return operations.filter(o=>o.operation_type==='income'&&n(o.exchange_fee_amount
 id:'exchange-fee-'+o.id,origin_exchange_id:o.id,operation_date:o.operation_date,created_at:o.created_at,
 operation_type:'expense',cash_role:'exchange_fee',cash_account_id:o.cash_account_id,
 amount:n(o.exchange_fee_amount),paid_amount:n(o.exchange_fee_amount),client_amount:0,work_status:'completed',
+fee_percent:o.exchange_fee_percent,
 description:'Комиссия за обмен USD · '+o.description
 }));
 }
@@ -3807,7 +3817,7 @@ description:dollarMoney(o.usd)+' · '+o.person,partner_name:o.person};
 return [{...base,id:'dollar-in-'+o.id,operation_type:'income',cash_role:'dollar_exchange',
 paid_amount:gross,amount:gross,exchange_fee_amount:fee},
 ...(fee>0?[{...base,id:'dollar-fee-'+o.id,operation_type:'expense',cash_role:'exchange_fee',
-paid_amount:fee,amount:fee,client_amount:0,work_status:'completed'}]:[])];
+paid_amount:fee,amount:fee,fee_percent:o.fee_percent,client_amount:0,work_status:'completed'}]:[])];
 });
 }
 
@@ -5119,6 +5129,8 @@ el('transferTo').value=transfer.to_account_id;
 el('transferAmount').value=transfer.amount;
 el('transferDate').value=transfer.transfer_date;
 el('transferMethod').value=transfer.payment_method;
+el('transferFeePercent').value=transfer.fee_percent||'';
+updateTransferFee();
 el('transferComment').value=transfer.comment??'';
 el('transferForm').scrollIntoView({block:'start'});
 el('transferFrom').focus();
@@ -5141,7 +5153,7 @@ if(!confirmed) return;
 
 button.disabled=true;
 try{
-const {error}=await db.rpc('change_fund_transfer',{
+const {error}=await db.rpc('save_fund_transfer_with_fee',{
 p_transfer_id:String(transfer.id),
 p_delete:true
 });
@@ -5181,7 +5193,7 @@ ${accountOptions()}
 
 <div>
 <label>Сумма перевода</label>
-<input id="transferAmount"
+<input id="transferAmount" oninput="updateTransferFee()"
 type="number" min="0.01" step="0.01">
 </div>
 
@@ -5193,7 +5205,7 @@ type="date" value="${today()}">
 
 <div>
 <label>Способ оплаты</label>
-<select id="transferMethod">
+<select id="transferMethod" onchange="updateTransferFee()">
 <option>Наличные</option>
 <option>Банковский перевод</option>
 <option>Карта</option>
@@ -5203,6 +5215,11 @@ type="date" value="${today()}">
 <div>
 <label>Комментарий</label>
 <input id="transferComment">
+</div>
+<div class="full hidden" id="transferFeeField">
+<label for="transferFeePercent">Комиссия за перевод, %</label>
+<input id="transferFeePercent" type="number" min="0" max="100" step="0.0001" oninput="updateTransferFee()">
+<p class="muted" id="transferFeeTotal" aria-live="polite"></p>
 </div>
 
 </div>
@@ -5245,7 +5262,7 @@ String(a.transfer_date)
 <td>${esc(t.transfer_date)}</td>
 <td>${esc(accountName(t.from_account_id))}</td>
 <td>${esc(accountName(t.to_account_id))}</td>
-<td>${money(t.amount)}</td>
+<td>${money(t.amount)}${n(t.fee_amount)>0?`<div class="muted">Комиссия ${money(t.fee_amount)} (${n(t.fee_percent)}%)</div>`:''}</td>
 <td>${esc(t.comment)}</td>
 <td>
 <button class="light" data-transfer-id="${esc(t.id)}" data-management-only onclick="editTransfer(this)">Редактировать</button>
@@ -5263,12 +5280,30 @@ String(a.transfer_date)
 </div>`;
 }
 
+function transferSupportsFee(){
+return ['Карта','Банковский перевод'].includes(val('transferMethod'));
+}
+
+function updateTransferFee(){
+const enabled=transferSupportsFee();
+el('transferFeeField').classList.toggle('hidden',!enabled);
+if(!enabled)return;
+const amount=round(n(val('transferAmount')));
+const fee=round(amount*n(val('transferFeePercent'))/100);
+el('transferFeeTotal').textContent='Комиссия '+money(fee)+' · Всего спишется '+money(round(amount+fee));
+}
+
 async function saveTransfer(btn){
 
 const from=val('transferFrom');
 const to=val('transferTo');
 const amount=Number(val('transferAmount'));
 const date=val('transferDate');
+const feePercent=transferSupportsFee()?Number(val('transferFeePercent')):0;
+if(!Number.isFinite(feePercent)||feePercent<0||feePercent>100||Math.round(feePercent*10000)/10000!==feePercent){
+notify('Проверьте процент комиссии','error');
+return;
+}
 
 if(!from||!to||same(from,to)||
 !Number.isFinite(amount)||
@@ -5293,12 +5328,11 @@ p_to_account_id:to,
 p_amount:round(amount),
 p_transfer_date:date,
 p_payment_method:val('transferMethod'),
-p_comment:val('transferComment')
+p_comment:val('transferComment'),
+p_fee_percent:feePercent
 };
-const {error}=transferId===null
-?await db.rpc('make_fund_transfer',fields)
-:await db.rpc('change_fund_transfer',{
-...fields,p_transfer_id:String(transferId),p_delete:false
+const {error}=await db.rpc('save_fund_transfer_with_fee',{
+...fields,p_transfer_id:transferId===null?null:String(transferId),p_delete:false
 });
 
 if(error)throw error;
@@ -6306,6 +6340,7 @@ ${purchaseSupplierNames().map(name=>`<option value="${esc(name)}">${esc(name)}</
 <button class="gold" onclick="previewStatement('officeRent')">Аренда офиса</button>
 <button class="gold" onclick="previewStatement('advances')">Выдачи под отчёт</button>
 <button class="gold" onclick="previewStatement('personMoney')">Отчёт по расходам</button>
+<button class="gold" onclick="previewStatement('fees')">Отчёт по комиссиям</button>
 <button class="gold" onclick="previewStatement('transfers')">Переводы между кассами</button>
 <button class="gold" onclick="previewStatement('suppliers')">По поставщикам</button>
 <button class="gold" onclick="previewStatement('projects')">По объектам</button>
@@ -6643,6 +6678,18 @@ rows:data,
 totals:['Итого','','','',...[4,5,6,7,8].map(i=>round(data.reduce((total,row)=>total+row[i],0)))]
 };
 }
+case 'fees':{
+const fees=[...bankFeeOperations(),...exchangeFeeOperations(),
+...dollarExchangeOperations().filter(o=>o.cash_role==='exchange_fee')]
+.filter(o=>inPeriod(o.operation_date)).sort(byDate('operation_date'));
+return {
+title:'Отчёт по комиссиям',
+headings:['Дата','Операция','Объект','Касса списания','Описание','Ставка, %','Комиссия, AZN'],
+rows:fees.map(o=>reportRow([o.operation_date,cashMovementLabel(o),projectName(o.project_id),
+accountName(o.cash_account_id),o.description,o.fee_percent==null?'':n(o.fee_percent),n(o.paid_amount)],o)),
+totals:['Итого','','','','','',sum(fees,'paid_amount')]
+};
+}
 case 'transfers':{
 const rows=transfers.filter(t=>inPeriod(t.transfer_date)).sort(byDate('transfer_date'));
 return {
@@ -6662,7 +6709,10 @@ const reportSheetTargets=new WeakMap();
 function reportRow(values,operation,kind='operation'){
 let id=operation.id;
 if(kind==='operation'){
-if(operation.purchase_batch_id){
+if(operation.origin_transfer_id!=null){
+kind='transfer';
+id=operation.origin_transfer_id;
+}else if(operation.purchase_batch_id){
 kind=!operation.purchase_is_payment&&round(n(operation.amount)-n(operation.paid_amount))>0?'purchaseDue':'purchase';
 id=operation.purchase_batch_id;
 }else if(operation.origin_advance_id!=null||operation.cash_source_id!=null||
