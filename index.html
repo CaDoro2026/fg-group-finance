@@ -2178,24 +2178,69 @@ function operationSupportsCardFee(){
 return val('opType')==='expense'&&val('opMethod')==='Карта'&&!val('opAdvance');
 }
 
-function addExpenseAdvancePart(sourceId='',amount=''){
+function expenseAdvancePeople(){
+const restored=new Map();
+for(const part of splitAdvanceEntries.filter(part=>same(part.parent_expense_id,editingOperation))){
+const key=String(part.cash_source_id);
+restored.set(key,round((restored.get(key)||0)+n(part.paid_amount)));
+}
+const people=new Map();
+const advances=cashEntries.filter(entry=>entry.cash_role==='advance'&&entry.partner_name?.trim())
+.sort((a,b)=>String(a.operation_date).localeCompare(String(b.operation_date))||
+String(a.id).localeCompare(String(b.id),'en',{numeric:true}));
+for(const entry of advances){
+const key=cashPersonKey(entry.partner_name);
+const person=people.get(key)??{name:entry.partner_name.trim(),total:0,sources:[]};
+const id=String(entry.id);
+const available=Math.max(0,round(cashSourceBalance(entry)+(restored.get(id)||0)));
+person.total=round(person.total+available);
+person.sources.push({id,available});
+people.set(key,person);
+}
+return people;
+}
+
+function allocateExpenseAdvanceParts(parts){
+const people=expenseAdvancePeople();
+const result=[];
+for(const part of parts){
+const person=people.get(part.person);
+const available=person?.total??0;
+if(part.amount>available)throw new Error((person?.name||part.person)+' · доступно '+money(available));
+let remaining=part.amount;
+for(const source of person.sources){
+const used=Math.min(source.available,remaining);
+if(used<=0)continue;
+result.push({source_id:source.id,amount:used});
+source.available=round(source.available-used);
+remaining=round(remaining-used);
+if(!remaining)break;
+}
+person.total=round(available-part.amount);
+}
+return result;
+}
+
+function addExpenseAdvancePart(personKey='',amount=''){
 const list=el('opSplitAdvanceRows');
 const row=document.createElement('div');
 row.className='full formgrid';
 row.dataset.expenseAdvancePart='';
-row.innerHTML=`<label>Выдача под отчёт<select onchange="calculateOperation()">
-<option value="">Выберите выдачу сотруднику</option>${cashSourceOptions('advance',true)}</select></label>
+const options=[...expenseAdvancePeople()].filter(([key,person])=>person.total>0||key===personKey)
+.sort((a,b)=>a[1].name.localeCompare(b[1].name,'ru'));
+row.innerHTML=`<label>Сотрудник<select onchange="calculateOperation()">
+<option value="">Выберите сотрудника</option>${options.map(([key,person])=>`<option value="${esc(key)}">${esc(person.name)} · всего ${money(person.total)}</option>`).join('')}</select></label>
 <label>Оплачено из подотчёта, AZN<input type="number" min="0.01" step="0.01" oninput="calculateOperation()"></label>
 <div><button type="button" class="light" onclick="this.closest('[data-expense-advance-part]').remove();calculateOperation()">Убрать строку</button></div>`;
 list.appendChild(row);
-row.querySelector('select').value=String(sourceId);
+row.querySelector('select').value=personKey;
 row.querySelector('input').value=amount;
 calculateOperation();
 }
 
 function expenseAdvanceParts(){
 return [...el('opSplitAdvanceRows').querySelectorAll('[data-expense-advance-part]')].map(row=>({
-source_id:row.querySelector('select').value,
+person:row.querySelector('select').value,
 amount:Number(row.querySelector('input').value)
 }));
 }
@@ -2287,14 +2332,23 @@ const zeroCostCharge=expense&&!officeExpense&&Boolean(project)&&val('opAmount')!
 amount===0&&client>0&&paid===0;
 const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
 const parts=expense&&!advance?expenseAdvanceParts():[];
-if(parts.some(part=>!part.source_id||!Number.isFinite(part.amount)||part.amount<=0||round(part.amount)!==part.amount)){
-showSaveError('Укажите выдачу и сумму для каждой оплаты из подотчёта.');
+if(parts.some(part=>!part.person||!Number.isFinite(part.amount)||part.amount<=0||round(part.amount)!==part.amount)){
+showSaveError('Укажите сотрудника и сумму для каждой оплаты из подотчёта.');
 return;
 }
 const advancePaid=sum(parts,'amount');
 if(parts.length&&(!project||advancePaid>paid)){
 showSaveError('Укажите объект. Оплата из подотчёта не может превышать фактическую оплату.');
 return;
+}
+let allocations=[];
+if(parts.length){
+try{
+allocations=allocateExpenseAdvanceParts(parts);
+}catch(error){
+showSaveError(error.message);
+return;
+}
 }
 const cashPaid=round(paid-advancePaid);
 const cashAccount=advance||zeroCostCharge||(parts.length&&cashPaid===0)?'':val('opCashAccount');
@@ -2417,7 +2471,7 @@ expense&&val('opClientUnit')!==''?n(val('opClientUnit')):null,
 amount:amount,
 client_amount:expense?client:null,
 paid_amount:cashPaid,
-...(parts.length||old?.expense_advance_parts?{expense_advance_parts:parts.length?parts:null}:{}),
+...(parts.length||old?.expense_advance_parts?{expense_advance_parts:allocations.length?allocations:null}:{}),
 
 payment_method:val('opMethod'),
 cash_account_id:cashAccount||null,
@@ -2518,7 +2572,13 @@ el('opAmount').value=o.amount??0;
 el('opClient').value=o.client_amount??'';
 el('opPaid').value=o.paid_amount??0;
 el('opSplitAdvanceRows').replaceChildren();
-for(const part of o.expense_advance_parts??[])addExpenseAdvancePart(part.source_id,part.amount);
+const amountsByPerson=new Map();
+for(const part of o.expense_advance_parts??[]){
+const source=cashEntries.find(entry=>same(entry.id,part.source_id));
+const key=cashPersonKey(source?.partner_name||'');
+amountsByPerson.set(key,round((amountsByPerson.get(key)||0)+n(part.amount)));
+}
+for(const [key,amount] of amountsByPerson)addExpenseAdvancePart(key,amount);
 el('op-card-fee').value=o.bank_fee_percent||'';
 el('op-exchange-mode').value=o.exchange_usd_amount!=null?'usd':'azn';
 el('op-usd').value=o.exchange_usd_amount??'';
