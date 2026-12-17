@@ -572,7 +572,7 @@ return `<div class="cards">
 ${dashboard?'':metric('Поступления',s.received,'green')}
 ${fgExpense===null?'':metric('FG',fgExpense)}
 ${projectMetrics.map(([key,label,cls],index)=>{
-if(!dashboard&&key==='cost')return '';
+if((!dashboard&&key==='cost')||(dashboard&&key==='profit'))return '';
 const card=dashboard?`<a class="card card-link" href="#project-metric"
 onclick="openProjectMetric('${key}')">
 <small>${label}</small><div class="value ${cls}">${money(s[key])}</div></a>`
@@ -595,6 +595,7 @@ const unmatched=[];
 for(const operation of operations){
 (rows.get(String(operation.project_id))??unmatched).push(operation);
 }
+const projectOnly=key==='profit';
 const section=el('project-metric');
 section.innerHTML=`<h3>${label} по объектам</h3>
 <div class="table-wrap"><table>
@@ -603,10 +604,10 @@ section.innerHTML=`<h3>${label} по объектам</h3>
 ${projects.map(p=>`<tr>
 <td><button class="project-link" onclick="openProject(${Number(p.id)})">${esc(p.name)}</button></td>
 <td class="${cls}">${money(summary(rows.get(String(p.id)))[key])}</td></tr>`).join('')}
-${unmatched.length?`<tr><td>Без объекта</td><td class="${cls}">${money(summary(unmatched)[key])}</td></tr>`:''}
-${projects.length||unmatched.length?'':'<tr><td colspan="2">Нет объектов</td></tr>'}
+${!projectOnly&&unmatched.length?`<tr><td>Без объекта</td><td class="${cls}">${money(summary(unmatched)[key])}</td></tr>`:''}
+${projects.length||(!projectOnly&&unmatched.length)?'':'<tr><td colspan="2">Нет объектов</td></tr>'}
 </tbody>
-<tfoot><tr><th scope="row">Всего</th><td class="${cls}">${money(summary(operations)[key])}</td></tr></tfoot>
+<tfoot><tr><th scope="row">Всего</th><td class="${cls}">${money(summary(projectOnly?[...rows.values()].flat():operations)[key])}</td></tr></tfoot>
 </table></div>`;
 section.classList.remove('hidden');
 }
@@ -653,6 +654,11 @@ onclick="if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey)openC
 
 function renderDashboard(){
 const s=summary(operations);
+const projectIds=new Set(projects.map(p=>String(p.id)));
+const projectOperations=operations.filter(o=>projectIds.has(String(o.project_id)));
+const projectProfit=summary(projectOperations).profit;
+const fgEarnings=sum(projectOperations.filter(o=>
+o.operation_type==='expense'&&isFgExpenseCategory(categoryName(o.category_id))),'amount');
 const receipts=sum(operations.filter(o=>
 o.operation_type==='income'&&o.project_id!=null
 ),'paid_amount');
@@ -674,6 +680,13 @@ el('content').innerHTML=`
 ${cashDepartmentLinks.map(departmentCashCard).join('')}
 <button type="button" class="card card-link" onclick="showPage('dollar')">
 <small>Касса USD</small><div class="value">${dollarMoney(dollarBalance())}</div></button>
+</div>
+<div class="cards">
+${metric('FG',fgEarnings,'green')}
+<a class="card card-link" href="#project-metric" onclick="openProjectMetric('profit')">
+<small>Заработок со всех объектов</small>
+<div class="value ${projectProfit<0?'red':'green'}">${money(projectProfit)}</div>
+</a>
 </div>
 <div class="cards">
 ${accountabilityCard('У сотрудников под отчётом','advance')}
