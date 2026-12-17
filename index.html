@@ -652,13 +652,42 @@ onclick="if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey)openC
 </div>`;
 }
 
+function fgEarningsRows(){
+const projectIds=new Set(projects.map(p=>String(p.id)));
+return operations.filter(o=>projectIds.has(String(o.project_id))&&
+o.operation_type==='expense'&&isFgExpenseCategory(categoryName(o.category_id)));
+}
+
+function openFgEarningsBreakdown(){
+const rows=fgEarningsRows();
+const totals=new Map();
+for(const row of rows){
+const id=String(row.project_id);
+const items=totals.get(id)??[];
+items.push(row);
+totals.set(id,items);
+}
+const columns=items=>`<td>${money(sum(items,'amount'))}</td>
+<td>${money(sum(items.filter(o=>o.work_status==='planned'),'amount'))}</td>
+<td>${money(sum(items,'paid_amount'))}</td>`;
+const panel=el('project-metric');
+panel.innerHTML=`<h3>FG по объектам</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Объект</th><th>Сумма FG</th><th>Из них запланировано</th><th>Фактически оплачено</th></tr></thead>
+<tbody>${[...totals].map(([id,items])=>`<tr><td>${esc(projectName(id))}</td>${columns(items)}</tr>`).join('')||
+'<tr><td colspan="4">Нет позиций FG</td></tr>'}</tbody>
+<tfoot><tr><th scope="row">Итого</th>${columns(rows)}</tr></tfoot>
+</table></div>`;
+panel.classList.remove('hidden');
+panel.scrollIntoView({block:'start'});
+}
+
 function renderDashboard(){
 const s=summary(operations);
 const projectIds=new Set(projects.map(p=>String(p.id)));
 const projectOperations=operations.filter(o=>projectIds.has(String(o.project_id)));
 const projectProfit=summary(projectOperations).profit;
-const fgEarnings=sum(projectOperations.filter(o=>
-o.operation_type==='expense'&&isFgExpenseCategory(categoryName(o.category_id))),'amount');
+const fgEarnings=sum(fgEarningsRows(),'amount');
 const receipts=sum(operations.filter(o=>
 o.operation_type==='income'&&o.project_id!=null
 ),'paid_amount');
@@ -682,7 +711,11 @@ ${cashDepartmentLinks.map(departmentCashCard).join('')}
 <small>Касса USD</small><div class="value">${dollarMoney(dollarBalance())}</div></button>
 </div>
 <div class="cards">
-${metric('FG',fgEarnings,'green')}
+<div class="card">
+<small>FG</small>
+<div class="value green">${money(fgEarnings)}</div>
+<a class="project-link" href="#project-metric" onclick="event.preventDefault();openFgEarningsBreakdown()">Открыть разбивку</a>
+</div>
 <a class="card card-link" href="#project-metric" onclick="openProjectMetric('profit')">
 <small>Заработок со всех объектов</small>
 <div class="value ${projectProfit<0?'red':'green'}">${money(projectProfit)}</div>
