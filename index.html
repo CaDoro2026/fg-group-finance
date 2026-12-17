@@ -567,26 +567,36 @@ const projectMetrics=[
 ['completed','Выполненные расходы','green']
 ];
 
+function projectBreakdownLink(key){
+return `<div><button type="button" class="project-link" data-project-total="${esc(key)}"
+onclick="openProjectTotalBreakdown(this.dataset.projectTotal,this)">Открыть разбивку</button></div>`;
+}
+
+function projectTotalCard(key,label,value,cls=''){
+return `<div class="card"><small>${esc(label)}</small>
+<div class="value ${cls}">${money(value)}</div>${projectBreakdownLink(key)}</div>`;
+}
+
 function summaryCards(s,{dashboard=false,fgExpense=null,designCard='',office=false}={}){
 if(office)return `<div class="cards">
-${metric('Всего расходов',s.cost)}
-${metric('Фактически оплачено',s.paid)}
-${metric('Долг поставщикам',s.supplierDebt,'red')}
-${metric('Запланированные расходы',s.planned,'red')}
-${metric('Выполненные расходы',s.completed,'green')}
+${projectTotalCard('cost','Всего расходов',s.cost)}
+${projectTotalCard('paid','Фактически оплачено',s.paid)}
+${projectTotalCard('supplierDebt','Долг поставщикам',s.supplierDebt,'red')}
+${projectTotalCard('planned','Запланированные расходы',s.planned,'red')}
+${projectTotalCard('completed','Выполненные расходы',s.completed,'green')}
 </div>`;
 return `<div class="cards">
-${dashboard?'':metric('Поступления',s.received,'green')}
-${fgExpense===null?'':metric('FG',fgExpense)}
+${dashboard?'':projectTotalCard('received','Поступления',s.received,'green')}
+${fgExpense===null?'':projectTotalCard('fg','FG',fgExpense)}
 ${projectMetrics.map(([key,label,cls],index)=>{
 if((!dashboard&&key==='cost')||(dashboard&&key==='profit'))return '';
 const card=dashboard?`<a class="card card-link" href="#project-metric"
 onclick="openProjectMetric('${key}')">
 <small>${label}</small><div class="value ${cls}">${money(s[key])}</div></a>`
-:metric(key==='clientDebt'?'Долг заказчика':label,s[key],cls);
+:projectTotalCard(key,key==='clientDebt'?'Долг заказчика':label,s[key],cls);
 return !dashboard&&index===1
-?card+metric('Остаток денег',s.balance,s.balance<0?'red':'green')
-+metric('Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
+?card+projectTotalCard('balance','Остаток денег',s.balance,s.balance<0?'red':'green')
++projectTotalCard('clientAdvanceBalance','Остаток аванса',s.clientAdvanceBalance,s.clientAdvanceBalance<0?'red':'green')
 :card;
 }).join('')}
 ${designCard}
@@ -1798,6 +1808,69 @@ return rows.filter(row=>row.operation_type==='income'&&
 (isDesignProject(projectId)||isDesignCategory(row.category_id)||designIds.has(String(row.client_charge_id))));
 }
 
+function projectRepairRows(rows,designReceipts){
+if(isDesignProject(activeProject))return rows;
+const receipts=new Set(designReceipts);
+return rows.filter(row=>!receipts.has(row)&&
+!(row.operation_type==='expense'&&isDesignCategory(row.category_id)));
+}
+
+function openProjectTotalBreakdown(key,button){
+const rows=projectRows();
+const design=projectDesignReceipts(rows,activeProject);
+const repair=projectRepairRows(rows,design);
+const expenses=repair.filter(o=>o.operation_type==='expense'&&!o.supplier_opening_debt);
+const incomes=repair.filter(o=>o.operation_type==='income');
+const supplierExpenses=repair.filter(o=>o.operation_type==='expense');
+const summaryValues=summary(repair);
+const fg=rows.filter(o=>o.operation_type==='expense'&&isFgExpenseCategory(categoryName(o.category_id)));
+const items=(list,value)=>list.map(row=>({row,value:n(value(row))}));
+const cost=o=>o.amount;
+const paid=o=>o.paid_amount;
+const client=o=>o.client_amount;
+const negativePaid=o=>-n(o.paid_amount);
+const negativeClient=o=>-n(o.client_amount);
+const debt=o=>round(n(o.amount)-n(o.paid_amount));
+const planned=expenses.filter(o=>o.work_status==='planned');
+const completed=expenses.filter(o=>o.work_status==='completed');
+const breakdowns={
+received:items(incomes,paid),
+fg:items(fg,cost),
+paid:items(expenses,paid),
+balance:[...items(incomes,paid),...items(expenses,negativePaid)],
+clientAdvanceBalance:[...items(incomes,paid),...items(expenses.filter(o=>o.work_status!=='planned'),negativeClient)],
+client:items(expenses,client),
+profit:items(expenses,o=>round(n(o.client_amount)-n(o.amount))),
+supplierDebt:items(supplierExpenses,debt),
+clientDebt:[...items(expenses,client),...items(incomes,negativePaid)],
+planned:items(planned,cost),
+completed:items(completed,cost),
+cost:items(expenses,cost),
+design:items(design,paid)
+};
+const entries=breakdowns[key];
+if(!entries)return;
+const total=key==='fg'?sum(fg,'amount'):key==='design'?sum(design,'paid_amount'):summaryValues[key];
+const label=button.closest('.card').querySelector('small').textContent;
+const panel=el('project-total-breakdown');
+panel.innerHTML=`<h3>${esc(label)}</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Дата</th><th>Описание</th><th>Поставщик / заказчик</th><th>Источник оплаты</th><th>Сумма в итоге</th></tr></thead>
+<tbody>${entries.filter(entry=>entry.value!==0).map(({row,value})=>`<tr>
+<td>${esc(row.operation_date)}</td><td>${esc(row.description)}</td>
+<td>${esc(row.partner_name||'—')}</td><td>${esc(row.operation_type==='income'?
+accountName(row.cash_account_id):expensePaymentSource(row))}</td>
+<td class="${value<0?'red':''}">${money(value)}</td></tr>`).join('')||
+'<tr><td colspan="5">Нет операций по этому показателю</td></tr>'}</tbody>
+<tfoot><tr><th scope="row" colspan="4">Итого</th><td><strong>${money(total)}</strong></td></tr></tfoot>
+</table></div>
+${key==='clientDebt'&&round(entries.reduce((sum,item)=>sum+item.value,0))<0?
+'<p class="muted">Аванс превышает стоимость. Долг заказчика равен нулю.</p>':''}`;
+panel.classList.remove('hidden');
+panel.focus({preventScroll:true});
+panel.scrollIntoView({block:'start'});
+}
+
 function renderProjectDetail(){
 const p=projects.find(x=>same(x.id,activeProject));
 if(!p){
@@ -1809,10 +1882,8 @@ return;
 const rows=projectRows();
 const fgCategories=projectExpenseCategoryTotals(expenseRows()).filter(({name})=>isFgExpenseCategory(name));
 const fgExpense=fgCategories.length?sum(fgCategories,'amount'):null;
-const designEntries=rows.filter(row=>row.operation_type==='expense'&&isDesignCategory(row.category_id));
 const designReceipts=projectDesignReceipts(rows,p.id);
-const designRows=new Set([...designEntries,...designReceipts]);
-const s=summary(isDesignProject(p.id)?rows:rows.filter(row=>!designRows.has(row)));
+const s=summary(projectRepairRows(rows,designReceipts));
 const designReceived=sum(designReceipts,'paid_amount');
 const designPlan=budgets.find(b=>same(b.project_id,p.id)&&isDesignIncomePlan(b));
 const designCard=designPlan?`<div class="card">
@@ -1820,7 +1891,8 @@ const designCard=designPlan?`<div class="card">
 <div class="value green">${money(designReceived)}</div>
 <div><small>По договору — ${money(designPlan.planned_amount)}</small></div>
 <div><small>Осталось получить — ${money(Math.max(0,round(n(designPlan.planned_amount)-designReceived)))}</small></div>
-</div>`:metric('Получено за дизайн',designReceived,'green');
+${projectBreakdownLink('design')}
+</div>`:projectTotalCard('design','Получено за дизайн',designReceived,'green');
 
 el('content').innerHTML=`
 <div class="actions">
@@ -1848,6 +1920,7 @@ onclick="printReport(false)">
 
 <h2>${esc(p.name)}</h2>
 ${summaryCards(s,{fgExpense,designCard,office:isOfficeExpenseProject(p.id)})}
+<section class="panel hidden" id="project-total-breakdown" tabindex="-1"></section>
 
 <div class="panel">
 <h3>Добавить доход или расход</h3>
