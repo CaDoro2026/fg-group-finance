@@ -1191,6 +1191,8 @@ ${esc(first.document_number||'Без номера')} · ${esc(first.operation_da
 <div class="actions">
 <button type="button" class="gold" data-batch="${esc(key)}"
 onclick="previewSupplierInvoice(this.dataset.batch)">Накладная поставщика</button>
+<button type="button" class="danger" data-batch="${esc(key)}"
+data-management-only onclick="deleteSupplierInvoice(this)">Удалить счёт</button>
 ${invoiceProjects.length>1?`<button type="button" class="gold" data-batch="${esc(key)}"
 onclick="previewPurchaseCustomerInvoice(this.dataset.batch)">Накладная клиенту · Все объекты</button>`:''}
 ${invoiceProjects.map(project=>`<button type="button" class="light"
@@ -1418,6 +1420,41 @@ container.querySelector('input[name="date"]').focus();
 
 function purchasePaymentModeChanged(){
 el('purchase-paid-fields').classList.toggle('hidden',val('purchase-payment-mode')!=='paid');
+}
+
+async function deleteSupplierInvoice(button){
+const batch=button.dataset.batch;
+const items=operations.filter(o=>o.purchase_batch_id===batch&&!o.supplier_opening_debt);
+const payments=cashEntries.filter(o=>o.purchase_batch_id===batch&&o.purchase_is_payment);
+if(!items.length){
+notify('Счёт не найден. Обновите страницу.','error');
+return;
+}
+
+const first=items[0];
+const paid=sum(items,'paid_amount');
+const paymentNotice=payments.length
+?`\nСвязанные списания по оплате счёта (${money(sum(payments,'paid_amount'))}) также будут удалены из учёта.`
+:'';
+if(!confirm(`Удалить счёт ${first.partner_name} от ${first.operation_date} на ${money(sum(items,'amount'))}?\nОтмечено как оплачено: ${money(paid)}.${paymentNotice}`))return;
+
+button.disabled=true;
+try{
+const {error}=await db.rpc('fng_delete_supplier_invoice',{
+p_batch:batch,p_expected_ids:[...items,...payments].map(o=>String(o.id))
+});
+if(error)throw error;
+try{
+await refresh();
+notify('Счёт удалён');
+}catch{
+notify('Счёт удалён. Обновите страницу, чтобы обновить список.','error');
+}
+}catch(e){
+notify(e.code==='PGRST202'?'Сначала установите SQL для удаления счетов поставщиков.':e.message,'error');
+}finally{
+button.disabled=false;
+}
 }
 
 async function savePurchase(button){
