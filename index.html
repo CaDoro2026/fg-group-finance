@@ -1433,15 +1433,19 @@ return;
 
 const first=items[0];
 const paid=sum(items,'paid_amount');
+const itemIds=new Set(items.map(o=>String(o.id)));
+const receipts=inventoryMovements.filter(o=>o.movement_type==='receipt'&&itemIds.has(String(o.purchase_line_id)));
+const receiptNotice=receipts.length?'\nПриёмка по счёту будет отменена, и остаток товара на складе уменьшится.':'';
 const paymentNotice=payments.length
 ?`\nСвязанные списания по оплате счёта (${money(sum(payments,'paid_amount'))}) также будут удалены из учёта.`
 :'';
-if(!confirm(`Удалить счёт ${first.partner_name} от ${first.operation_date} на ${money(sum(items,'amount'))}?\nОтмечено как оплачено: ${money(paid)}.${paymentNotice}`))return;
+if(!confirm(`Удалить счёт ${first.partner_name} от ${first.operation_date} на ${money(sum(items,'amount'))}?\nОтмечено как оплачено: ${money(paid)}.${paymentNotice}${receiptNotice}`))return;
 
 button.disabled=true;
 try{
 const {error}=await db.rpc('fng_delete_supplier_invoice',{
-p_batch:batch,p_expected_ids:[...items,...payments].map(o=>String(o.id))
+p_batch:batch,p_expected_ids:[...items,...payments].map(o=>String(o.id)),
+p_expected_receipts:receipts.map(o=>String(o.id))
 });
 if(error)throw error;
 try{
