@@ -567,12 +567,12 @@ const projectMetrics=[
 ['completed','Выполненные расходы','green']
 ];
 
-function summaryCards(s,{dashboard=false,fgExpense=null,designCard=''}={}){
+function summaryCards(s,{dashboard=false,fgExpense=null,designCard='',office=false}={}){
 return `<div class="cards">
 ${dashboard?'':metric('Поступления',s.received,'green')}
 ${fgExpense===null?'':metric('FG',fgExpense)}
 ${projectMetrics.map(([key,label,cls],index)=>{
-if((!dashboard&&key==='cost')||(dashboard&&key==='profit'))return '';
+if((!dashboard&&key==='cost')||((dashboard||office)&&key==='profit'))return '';
 const card=dashboard?`<a class="card card-link" href="#project-metric"
 onclick="openProjectMetric('${key}')">
 <small>${label}</small><div class="value ${cls}">${money(s[key])}</div></a>`
@@ -589,7 +589,10 @@ ${designCard}
 function positiveProjectEarnings(){
 const rows=new Map(projects.map(project=>[String(project.id),[]]));
 for(const operation of operations){
-if(!isPlannedExpense(operation))rows.get(String(operation.project_id))?.push(operation);
+if(!isPlannedExpense(operation)&&!isOfficeExpenseProject(operation.project_id)&&
+categoryName(operation.category_id).trim().toLocaleLowerCase('ru')!=='офис'){
+rows.get(String(operation.project_id))?.push(operation);
+}
 }
 return projects.map(project=>({
 id:project.id,name:project.name,amount:summary(rows.get(String(project.id))).profit
@@ -781,7 +784,7 @@ ${esc(p.name)}
 <td>${money(s.paid)}</td>
 <td class="red">${money(s.planned)}</td>
 <td>${money(s.client)}</td>
-<td>${s.missing?'Не определена':money(s.profit)}</td>
+<td>${isOfficeExpenseProject(p.id)?'—':s.missing?'Не определена':money(s.profit)}</td>
 <td>${money(s.clientDebt)}</td>
 <td>${money(s.balance)}</td>
 <td class="${s.clientAdvanceBalance<0?'red':'green'}">${money(s.clientAdvanceBalance)}</td>
@@ -1837,7 +1840,7 @@ onclick="printReport(false)">
 </div>
 
 <h2>${esc(p.name)}</h2>
-${summaryCards(s,{fgExpense,designCard})}
+${summaryCards(s,{fgExpense,designCard,office:isOfficeExpenseProject(p.id)})}
 
 <div class="panel">
 <h3>Добавить доход или расход</h3>
@@ -2796,6 +2799,7 @@ sort:0,
 direction:-1,
 search:'',
 clientPrice:'',
+paymentSource:'',
 from:'',
 to:''
 });
@@ -2808,10 +2812,20 @@ return projectRows().filter(o=>
 o.operation_type==='expense');
 }
 
+function expensePaymentSource(row){
+const account=row.cash_account_id==null?'':accountName(row.cash_account_id);
+if(row.cash_role==='advance_expense')return 'Под отчёт';
+if(row.expense_advance_parts?.length){
+return row.cash_paid_amount>0&&account?'Под отчёт и '+account:'Под отчёт';
+}
+return account||'Касса не указана';
+}
+
 function filteredExpenses(){
 const s=expenseState();
 
 const rows=expenseRows().filter(o=>{
+if(s.paymentSource&&expensePaymentSource(o)!==s.paymentSource)return false;
 
 if(s.from&&o.operation_date<s.from)
 return false;
@@ -2861,6 +2875,10 @@ delete s.filters[index];
 s.filters[index]=JSON.parse(value);
 }
 
+const mainSelect=el(({1:'fg-expense-category',3:'fg-expense-partner',15:'fg-expense-status'})[index]);
+const extraSelect=el('fg-extra-filter-'+index);
+if(mainSelect)mainSelect.value=value;
+if(extraSelect)extraSelect.value=value;
 renderFilteredExpenses();
 }
 
@@ -2948,6 +2966,14 @@ oninput="fgClientPriceFilter(this.value)">
 <div>
 <label for="fg-expense-partner">Поставщик / мастер</label>
 <select id="fg-expense-partner" onchange="fgSetFilter(3,this.value)">${expenseFilterOptions(3)}</select>
+</div>
+<div>
+<label for="fg-expense-source">Источник оплаты</label>
+<select id="fg-expense-source" onchange="expenseState().paymentSource=this.value;renderFilteredExpenses()">
+<option value="">Все источники</option>
+${[...new Set(expenseRows().map(expensePaymentSource))].sort((a,b)=>a.localeCompare(b,'ru')).map(value=>
+`<option value="${esc(value)}" ${value===s.paymentSource?'selected':''}>${esc(value)}</option>`).join('')}
+</select>
 </div>
 <div>
 <label>Дата от</label>
@@ -3172,6 +3198,9 @@ ${s.sort===i
 :'↕'}
 </button>
 
+<select aria-label="Фильтр по столбцу ${esc(c[0])}" onchange="fgSetFilter(${i},this.value)">
+${expenseFilterOptions(i)}
+</select>
 </th>`).join('');
 
 const body=rows.map(o=>{
