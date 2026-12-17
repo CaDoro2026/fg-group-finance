@@ -586,6 +586,16 @@ ${designCard}
 </div>`;
 }
 
+function positiveProjectEarnings(){
+const rows=new Map(projects.map(project=>[String(project.id),[]]));
+for(const operation of operations){
+if(!isPlannedExpense(operation))rows.get(String(operation.project_id))?.push(operation);
+}
+return projects.map(project=>({
+id:project.id,name:project.name,amount:summary(rows.get(String(project.id))).profit
+})).filter(project=>project.amount>0);
+}
+
 function openProjectMetric(key){
 const selected=projectMetrics.find(([id])=>id===key);
 if(!selected)return;
@@ -593,22 +603,24 @@ const [,label,cls]=selected;
 const rows=new Map(projects.map(p=>[String(p.id),[]]));
 const unmatched=[];
 for(const operation of operations){
-if(key==='profit'&&isPlannedExpense(operation))continue;
 (rows.get(String(operation.project_id))??unmatched).push(operation);
 }
 const projectOnly=key==='profit';
+const entries=projectOnly?positiveProjectEarnings():projects.map(p=>({
+id:p.id,name:p.name,amount:summary(rows.get(String(p.id)))[key]
+}));
 const section=el('project-metric');
-section.innerHTML=`<h3>${label} по объектам</h3>
+section.innerHTML=`<h3>${projectOnly?'Заработок со всех объектов':label+' по объектам'}</h3>
 <div class="table-wrap"><table>
 <thead><tr><th scope="col">Объект</th><th scope="col">${label}</th></tr></thead>
 <tbody>
-${projects.map(p=>`<tr>
+${entries.map(p=>`<tr>
 <td><button class="project-link" onclick="openProject(${Number(p.id)})">${esc(p.name)}</button></td>
-<td class="${cls}">${money(summary(rows.get(String(p.id)))[key])}</td></tr>`).join('')}
+<td class="${cls}">${money(p.amount)}</td></tr>`).join('')}
 ${!projectOnly&&unmatched.length?`<tr><td>Без объекта</td><td class="${cls}">${money(summary(unmatched)[key])}</td></tr>`:''}
-${projects.length||(!projectOnly&&unmatched.length)?'':'<tr><td colspan="2">Нет объектов</td></tr>'}
+${entries.length||(!projectOnly&&unmatched.length)?'':`<tr><td colspan="2">${projectOnly?'Нет объектов с положительной прибылью':'Нет объектов'}</td></tr>`}
 </tbody>
-<tfoot><tr><th scope="row">Всего</th><td class="${cls}">${money(summary(projectOnly?[...rows.values()].flat():operations)[key])}</td></tr></tfoot>
+<tfoot><tr><th scope="row">Всего</th><td class="${cls}">${money(projectOnly?sum(entries,'amount'):summary(operations)[key])}</td></tr></tfoot>
 </table></div>`;
 section.classList.remove('hidden');
 }
@@ -684,9 +696,7 @@ panel.scrollIntoView({block:'start'});
 
 function renderDashboard(){
 const s=summary(operations);
-const projectIds=new Set(projects.map(p=>String(p.id)));
-const projectOperations=operations.filter(o=>projectIds.has(String(o.project_id)));
-const projectProfit=summary(projectOperations.filter(o=>!isPlannedExpense(o))).profit;
+const projectProfit=sum(positiveProjectEarnings(),'amount');
 const fgEarnings=sum(fgEarningsRows(),'amount');
 const receipts=sum(operations.filter(o=>
 o.operation_type==='income'&&o.project_id!=null
