@@ -4959,6 +4959,12 @@ return [...months].sort(([a],[b])=>a.localeCompare(b)).flatMap(([month,groups])=
 [month,category,round(amount)]));
 }
 
+function showAllFgOutflows(){
+el('cash-filters').reset();
+el('cash-filter-direction').value='outflows';
+filterCashBreakdown();
+}
+
 function filterCashBreakdown(){
 const dateFrom=val('cash-date-from');
 const dateTo=val('cash-date-to');
@@ -5179,6 +5185,8 @@ ${openingRows.length?`<details>
 <div class="card" style="max-width:360px">
 <small>Всего списано по выбранным операциям</small>
 <div id="cash-spending-total" class="value red" aria-live="polite">${money(paid)}</div>
+${department==='FNG Group'?`<div class="actions"><button type="button" class="light"
+onclick="showAllFgOutflows()">Все списания с кассы FG</button></div>`:''}
 </div>
 ${cashBalanceCards(department?matched:null)}
 <form id="cash-filters" oninput="filterCashBreakdown()" onsubmit="event.preventDefault();filterCashBreakdown()">
