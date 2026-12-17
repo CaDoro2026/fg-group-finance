@@ -5767,10 +5767,18 @@ el('content').innerHTML=`
 <label>Название / ФИО</label>
 <input id="partnerName">
 </div>
+<div>
+<label for="partnerDisplayName">Имя для отображения</label>
+<input id="partnerDisplayName" maxlength="160">
+</div>
 
 <div>
 <label>Телефон</label>
 <input id="partnerPhone">
+</div>
+<div class="full">
+<label for="partnerDescription">Описание</label>
+<textarea id="partnerDescription" rows="2" maxlength="500"></textarea>
 </div>
 
 </div>
@@ -5793,6 +5801,7 @@ onclick="savePartner(this)">
 <tr>
 <th>Название</th>
 <th>Телефон</th>
+<th>Описание</th>
 <th>Общая сумма</th>
 <th>Оплачено</th>
 <th>Задолженность</th>
@@ -5813,8 +5822,9 @@ const s=summary(rows);
 
 return `
 <tr>
-<td>${esc(p.name)}</td>
+<td>${esc(p.name)}${p.display_name?` · ${esc(p.display_name)}`:""}</td>
 <td>${esc(p.phone)}</td>
+<td>${esc(p.description)}</td>
 <td>${money(s.cost)}</td>
 <td>${money(s.paid)}</td>
 <td class="red">${money(s.supplierDebt)}</td>
@@ -5829,7 +5839,7 @@ data-management-only onclick="deleteRecord('suppliers',${Number(p.id)})">
 </tr>`;
 
 }).join('')||
-'<tr><td colspan="6">Нет поставщиков</td></tr>'}
+'<tr><td colspan="7">Нет поставщиков</td></tr>'}
 
 </tbody>
 </table>
@@ -5845,6 +5855,7 @@ data-management-only onclick="deleteRecord('suppliers',${Number(p.id)})">
 <tr>
 <th>Название</th>
 <th>Телефон</th>
+<th>Описание</th>
 <th>Получено денег</th>
 <th>Действия</th>
 </tr>
@@ -5861,8 +5872,9 @@ o.operation_type==='income'&&
 
 return `
 <tr>
-<td>${esc(p.name)}</td>
+<td>${esc(p.name)}${p.display_name?` · ${esc(p.display_name)}`:""}</td>
 <td>${esc(p.phone)}</td>
+<td>${esc(p.description)}</td>
 <td class="green">${money(sum(rows,'paid_amount'))}</td>
 <td>
 <button type="button" class="light" data-management-only
@@ -5875,7 +5887,7 @@ data-management-only onclick="deleteRecord('customers',${Number(p.id)})">
 </tr>`;
 
 }).join('')||
-'<tr><td colspan="4">Нет заказчиков</td></tr>'}
+'<tr><td colspan="5">Нет заказчиков</td></tr>'}
 
 </tbody>
 </table>
@@ -5898,19 +5910,23 @@ editor.dataset.partnerId=String(row.id);
 el('partnerType').value=table;
 el('partnerType').disabled=true;
 el('partnerName').value=row.name??'';
+el('partnerDisplayName').value=row.display_name??'';
 el('partnerPhone').value=row.phone??'';
+el('partnerDescription').value=row.description??'';
 el('partnerEditorTitle').textContent='Редактировать контрагента';
 el('partnerSave').textContent='Сохранить изменения';
 el('partnerCancel').hidden=false;
 editor.scrollIntoView({block:'start'});
-el('partnerName').focus();
+el('partnerDisplayName').focus();
 }
 
 function resetPartnerEditor(){
 delete el('partnerEditor').dataset.partnerId;
 el('partnerType').disabled=false;
 el('partnerName').value='';
+el('partnerDisplayName').value='';
 el('partnerPhone').value='';
+el('partnerDescription').value='';
 el('partnerEditorTitle').textContent='Добавить поставщика, мастера или заказчика';
 el('partnerSave').textContent='Добавить';
 el('partnerCancel').hidden=true;
@@ -5936,7 +5952,7 @@ return;
 }
 if(cashPersonKey(name)!==cashPersonKey(current.name)){
 if(loadErrors.length||partnerHasHistory(current.name)){
-notify('У контрагента есть связанные операции или история не загрузилась. Здесь можно изменить телефон.','error');
+notify('У контрагента есть связанные операции или история не загрузилась. Укажите новое имя в поле «Имя для отображения».','error');
 return;
 }
 if(entries.some(p=>!same(p.id,id)&&cashPersonKey(p.name)===cashPersonKey(name))||
@@ -5950,7 +5966,7 @@ btn.disabled=true;
 
 try{
 
-const fields={name,phone:val('partnerPhone')||null};
+const fields={name,phone:val('partnerPhone')||null,description:val('partnerDescription')||null,display_name:val('partnerDisplayName')||null};
 const query=db.from(table);
 if(id){
 const {error}=await query.update(fields).eq('id',id).select('id').single();
