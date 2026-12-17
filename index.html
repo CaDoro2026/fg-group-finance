@@ -593,6 +593,7 @@ const [,label,cls]=selected;
 const rows=new Map(projects.map(p=>[String(p.id),[]]));
 const unmatched=[];
 for(const operation of operations){
+if(key==='profit'&&isPlannedExpense(operation))continue;
 (rows.get(String(operation.project_id))??unmatched).push(operation);
 }
 const projectOnly=key==='profit';
@@ -655,7 +656,7 @@ onclick="if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey)openC
 function fgEarningsRows(){
 const projectIds=new Set(projects.map(p=>String(p.id)));
 return operations.filter(o=>projectIds.has(String(o.project_id))&&
-o.operation_type==='expense'&&isFgExpenseCategory(categoryName(o.category_id)));
+o.operation_type==='expense'&&!isPlannedExpense(o)&&isFgExpenseCategory(categoryName(o.category_id)));
 }
 
 function openFgEarningsBreakdown(){
@@ -668,14 +669,13 @@ items.push(row);
 totals.set(id,items);
 }
 const columns=items=>`<td>${money(sum(items,'amount'))}</td>
-<td>${money(sum(items.filter(o=>o.work_status==='planned'),'amount'))}</td>
 <td>${money(sum(items,'paid_amount'))}</td>`;
 const panel=el('project-metric');
 panel.innerHTML=`<h3>FG по объектам</h3>
 <div class="table-wrap"><table>
-<thead><tr><th>Объект</th><th>Сумма FG</th><th>Из них запланировано</th><th>Фактически оплачено</th></tr></thead>
+<thead><tr><th>Объект</th><th>Сумма FG</th><th>Фактически оплачено</th></tr></thead>
 <tbody>${[...totals].map(([id,items])=>`<tr><td>${esc(projectName(id))}</td>${columns(items)}</tr>`).join('')||
-'<tr><td colspan="4">Нет позиций FG</td></tr>'}</tbody>
+'<tr><td colspan="3">Нет позиций FG</td></tr>'}</tbody>
 <tfoot><tr><th scope="row">Итого</th>${columns(rows)}</tr></tfoot>
 </table></div>`;
 panel.classList.remove('hidden');
@@ -686,7 +686,7 @@ function renderDashboard(){
 const s=summary(operations);
 const projectIds=new Set(projects.map(p=>String(p.id)));
 const projectOperations=operations.filter(o=>projectIds.has(String(o.project_id)));
-const projectProfit=summary(projectOperations).profit;
+const projectProfit=summary(projectOperations.filter(o=>!isPlannedExpense(o))).profit;
 const fgEarnings=sum(fgEarningsRows(),'amount');
 const receipts=sum(operations.filter(o=>
 o.operation_type==='income'&&o.project_id!=null
@@ -3122,6 +3122,25 @@ entry.amount+=n(row.amount);
 return [...totals.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
 }
 
+async function completePlannedExpense(button){
+button.disabled=true;
+try{
+const {data,error}=await db.from('financial_operations')
+.update({work_status:'completed',work_date:today()})
+.eq('id',button.dataset.operationId).eq('operation_type','expense')
+.eq('work_status','planned').eq('supplier_opening_debt',false)
+.select('id').maybeSingle();
+if(error)throw error;
+if(!data)throw new Error('Статус уже изменился или нет доступа. Обновите страницу.');
+await refresh();
+notify('Расход отмечен выполненным');
+}catch(error){
+notify(error.message,'error');
+}finally{
+button.disabled=false;
+}
+}
+
 function renderFilteredExpenses(){
 const target=el('fgExpenseTable');
 if(!target)return;
@@ -3179,6 +3198,8 @@ o.work_status==='planned'
 ?'fg-status-completed':''
 }">
 ${esc(value)}
+${isPlannedExpense(o)&&!o.purchase_batch_id?`<div><button type="button" class="light" data-management-only
+data-operation-id="${esc(o.id)}" onclick="completePlannedExpense(this)">Отметить выполненным</button></div>`:''}
 </td>`;
 }
 
@@ -6736,10 +6757,14 @@ behavior:'smooth',
 block:'center'
 });
 }
+function isPlannedExpense(operation){
+return operation.operation_type==='expense'&&operation.work_status==='planned'&&!operation.supplier_opening_debt;
+}
+
 function reportRows(project,from,to){
 
 return operations.filter(o=>{
-if(o.supplier_opening_debt)return false;
+if(o.supplier_opening_debt||isPlannedExpense(o))return false;
 
 if(project&&!same(o.project_id,project))
 return false;
@@ -6885,7 +6910,7 @@ return [...names.values()].sort((a,b)=>a.localeCompare(b,'ru'));
 function supplierStatement(from,to,selected){
 const normalize=value=>String(value??'').trim().toLocaleLowerCase('ru');
 const allowed=new Set(purchaseSupplierNames().map(normalize));
-const allRows=operations.filter(o=>o.operation_type==='expense'&&allowed.has(normalize(o.partner_name))&&
+const allRows=operations.filter(o=>o.operation_type==='expense'&&!isPlannedExpense(o)&&allowed.has(normalize(o.partner_name))&&
 (!selected||normalize(o.partner_name)===normalize(selected)));
 const rows=allRows.filter(o=>(!from||o.operation_date>=from)&&(!to||o.operation_date<=to))
 .sort((a,b)=>String(a.operation_date).localeCompare(String(b.operation_date)));
@@ -7069,7 +7094,7 @@ details:[
 function statementData(kind,from,to,unpaidOnly=false,cashMode='all',criteria={}){
 const inPeriod=date=>(!from||date>=from)&&(!to||date<=to);
 const byDate=key=>(a,b)=>String(a[key]??'').localeCompare(String(b[key]??''));
-const expenseRows=operations.filter(o=>o.operation_type==='expense'&&inPeriod(o.operation_date))
+const expenseRows=operations.filter(o=>o.operation_type==='expense'&&!isPlannedExpense(o)&&inPeriod(o.operation_date))
 .sort(byDate('operation_date'));
 
 switch(kind){
