@@ -568,11 +568,18 @@ const projectMetrics=[
 ];
 
 function summaryCards(s,{dashboard=false,fgExpense=null,designCard='',office=false}={}){
+if(office)return `<div class="cards">
+${metric('Всего расходов',s.cost)}
+${metric('Фактически оплачено',s.paid)}
+${metric('Долг поставщикам',s.supplierDebt,'red')}
+${metric('Запланированные расходы',s.planned,'red')}
+${metric('Выполненные расходы',s.completed,'green')}
+</div>`;
 return `<div class="cards">
 ${dashboard?'':metric('Поступления',s.received,'green')}
 ${fgExpense===null?'':metric('FG',fgExpense)}
 ${projectMetrics.map(([key,label,cls],index)=>{
-if((!dashboard&&key==='cost')||((dashboard||office)&&key==='profit'))return '';
+if((!dashboard&&key==='cost')||(dashboard&&key==='profit'))return '';
 const card=dashboard?`<a class="card card-link" href="#project-metric"
 onclick="openProjectMetric('${key}')">
 <small>${label}</small><div class="value ${cls}">${money(s[key])}</div></a>`
