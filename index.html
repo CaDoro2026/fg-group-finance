@@ -287,6 +287,10 @@ clientOutstanding(o)>0;
 }
 
 function clientStatus(o){
+if(isOfficeExpenseProject(o.project_id)||categoryName(o.category_id).trim().toLocaleLowerCase('ru')==='офис')
+return '—';
+if(o.client_amount!=null&&n(o.client_amount)===0)
+return 'Оплата не требуется';
 if(o.client_amount==null)
 return 'Цена не указана';
 if(clientOutstanding(o)===0)
@@ -3324,8 +3328,8 @@ data-operation-id="${esc(o.id)}" onclick="completePlannedExpense(this)">Отме
 
 if(i===16){
 return `<td class="${
-clientStatus(o)==='Оплачено'
-?'green':'red'
+clientStatus(o)==='Оплачено'?'green':
+['—','Оплата не требуется'].includes(clientStatus(o))?'muted':'red'
 }">
 ${esc(value)}
 </td>`;
