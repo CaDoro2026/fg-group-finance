@@ -1165,9 +1165,44 @@ ${payment.supplier_payment_projects?`<ul>${Object.entries(payment.supplier_payme
 .map(([project,amount])=>`<li>${esc(projectName(project))} — ${money(amount)}</li>`).join('')}</ul>`:''}</li>`).join('')}</ul>`:''}
 ${n(o.amount)>paid?`<button type="button" class="gold" data-batch="${esc(o.purchase_batch_id)}"
 onclick="openOpeningDebtFromCard(this)">Оплатить долг</button>`:''}
+<details data-management-only>
+<summary>Изменить сумму долга</summary>
+<form class="actions" data-debt-id="${esc(o.id)}" onsubmit="event.preventDefault();saveOpeningDebtAmount(this)">
+<label>Начальная сумма долга, AZN
+<input name="amount" type="number" min="${Math.max(0.01,paid)}" step="0.01" value="${esc(o.amount)}" required></label>
+<button type="submit" class="light">Сохранить сумму</button>
+</form>
+</details>
 <div data-opening-debt-payment></div></details>`;
 }).join('')}
 </section>`;
+}
+
+async function saveOpeningDebtAmount(form){
+const entry=operations.find(o=>o.supplier_opening_debt&&same(o.id,form.dataset.debtId));
+if(!entry)return;
+const amount=form.elements.namedItem('amount').valueAsNumber;
+if(!Number.isFinite(amount)||amount<=0||amount<n(entry.paid_amount)){
+notify('Введите положительную сумму не меньше уже оплаченной','error');
+return;
+}
+const button=form.querySelector('button[type="submit"]');
+button.disabled=true;
+try{
+const paid=n(entry.paid_amount);
+const paymentStatus=paid===0?'Начислено':paid===amount?'Оплачено':'Частично оплачено';
+const {data,error}=await db.from('financial_operations')
+.update({amount,payment_status:paymentStatus}).eq('id',entry.id).eq('supplier_opening_debt',true)
+.eq('amount',entry.amount).eq('paid_amount',entry.paid_amount).select('id').maybeSingle();
+if(error)throw error;
+if(!data)throw new Error('Сумма или оплаты изменились, либо нет доступа. Обновите страницу.');
+await refresh();
+notify('Начальный долг обновлён');
+}catch(error){
+notify(error.message,'error');
+}finally{
+button.disabled=false;
+}
 }
 
 async function saveOpeningSupplierDebt(form){
