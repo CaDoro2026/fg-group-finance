@@ -167,6 +167,7 @@ let cashEntries=[];
 let currentPage='dashboard';
 let activeProject=null;
 let editingOperation=null;
+let splitAdvanceEntries=[];
 let loadErrors=[];
 let receiptAccess=false;
 
@@ -376,6 +377,17 @@ readTable('documents'),
 readTable('project_inventory_movements'),
 readTable('dollar_movements')
 ]);
+splitAdvanceEntries=operations.filter(o=>o.parent_expense_id!=null);
+const advancePaidByExpense=new Map();
+for(const part of splitAdvanceEntries){
+const id=String(part.parent_expense_id);
+advancePaidByExpense.set(id,(advancePaidByExpense.get(id)||0)+n(part.paid_amount));
+}
+operations=operations.filter(o=>o.parent_expense_id==null).map(o=>{
+const advancePaid=advancePaidByExpense.get(String(o.id));
+return advancePaid==null?o:{...o,cash_paid_amount:o.paid_amount,
+paid_amount:round(n(o.paid_amount)+advancePaid)};
+});
 cashEntries=operations.filter(o=>o.purchase_is_payment||(o.cash_role&&o.cash_role!=='advance_expense'));
 operations=operations.filter(o=>!o.purchase_is_payment&&(!o.cash_role||o.cash_role==='advance_expense'));
 const [{data},staffAccess]=await Promise.all([
@@ -1952,6 +1964,11 @@ ${cashSourceOptions('advance',true)}
 </div>
 
 ${cashAccountField('opCashAccount','opMethod','opAdvance')}
+<div class="full" id="opSplitAdvanceField">
+<button type="button" class="light" onclick="addExpenseAdvancePart()">Добавить оплату из подотчёта</button>
+<div id="opSplitAdvanceRows" class="formgrid"></div>
+</div>
+
 
 <div id="quantityField">
 <label>Количество</label>
@@ -2161,6 +2178,28 @@ function operationSupportsCardFee(){
 return val('opType')==='expense'&&val('opMethod')==='Карта'&&!val('opAdvance');
 }
 
+function addExpenseAdvancePart(sourceId='',amount=''){
+const list=el('opSplitAdvanceRows');
+const row=document.createElement('div');
+row.className='full formgrid';
+row.dataset.expenseAdvancePart='';
+row.innerHTML=`<label>Выдача под отчёт<select onchange="calculateOperation()">
+<option value="">Выберите выдачу сотруднику</option>${cashSourceOptions('advance',true)}</select></label>
+<label>Оплачено из подотчёта, AZN<input type="number" min="0.01" step="0.01" oninput="calculateOperation()"></label>
+<div><button type="button" class="light" onclick="this.closest('[data-expense-advance-part]').remove();calculateOperation()">Убрать строку</button></div>`;
+list.appendChild(row);
+row.querySelector('select').value=String(sourceId);
+row.querySelector('input').value=amount;
+calculateOperation();
+}
+
+function expenseAdvanceParts(){
+return [...el('opSplitAdvanceRows').querySelectorAll('[data-expense-advance-part]')].map(row=>({
+source_id:row.querySelector('select').value,
+amount:Number(row.querySelector('input').value)
+}));
+}
+
 function calculateOperation(){
 const expense=val('opType')==='expense';
 const officeExpense=expense&&isOfficeExpenseProject(currentPage==='projects'?activeProject:val('opProject'));
@@ -2169,11 +2208,15 @@ el(id)?.classList.toggle('hidden',!expense||officeExpense);
 }
 const amount=n(val('opAmount'));
 const paid=n(val('opPaid'));
+const splitField=el('opSplitAdvanceField');
+splitField.classList.toggle('hidden',!expense||Boolean(val('opAdvance')));
+const advancePaid=expense&&!val('opAdvance')?sum(expenseAdvanceParts(),'amount'):0;
+const cashPaid=Math.max(0,round(paid-advancePaid));
 const client=n(val('opClient'));
 
 const cardFeeVisible=operationSupportsCardFee();
 el('op-card-fee-field').classList.toggle('hidden',!cardFeeVisible);
-const fee=cardFeeVisible?round(paid*n(val('op-card-fee'))/100):0;
+const fee=cardFeeVisible?round(cashPaid*n(val('op-card-fee'))/100):0;
 const target=el('opCalculation');
 if(!target)return;
 
@@ -2189,7 +2232,7 @@ ${val('opClient')===''?'Не определена':money(client-amount)}
 <b class="red">${money(Math.max(0,amount-paid))}</b>
 <br>
 Фактический расход из кассы:
-<b>${money(round(paid+fee))}</b>
+<b>${money(val('opAdvance')?0:round(cashPaid+fee))}</b>
 ${cardFeeVisible?`<br>Комиссия за оплату картой: <b>${money(fee)}</b>`: ''}
 </div>`;
 }else{
@@ -2243,7 +2286,18 @@ val('opClient')===''?null:n(val('opClient'));
 const zeroCostCharge=expense&&!officeExpense&&Boolean(project)&&val('opAmount')!==''&&
 amount===0&&client>0&&paid===0;
 const advance=expense&&!zeroCostCharge?val('opAdvance'):'';
-const cashAccount=advance||zeroCostCharge?'':val('opCashAccount');
+const parts=expense&&!advance?expenseAdvanceParts():[];
+if(parts.some(part=>!part.source_id||!Number.isFinite(part.amount)||part.amount<=0||round(part.amount)!==part.amount)){
+showSaveError('Укажите выдачу и сумму для каждой оплаты из подотчёта.');
+return;
+}
+const advancePaid=sum(parts,'amount');
+if(parts.length&&(!project||advancePaid>paid)){
+showSaveError('Укажите объект. Оплата из подотчёта не может превышать фактическую оплату.');
+return;
+}
+const cashPaid=round(paid-advancePaid);
+const cashAccount=advance||zeroCostCharge||(parts.length&&cashPaid===0)?'':val('opCashAccount');
 const designReceipt=isDesignReceipt();
 if(designReceipt&&!project){
 showSaveError('Выберите объект, по которому получена оплата за дизайн.');
@@ -2261,11 +2315,11 @@ Math.round(bankFeePercent*10000)/10000!==bankFeePercent){
 showSaveError('Укажите корректный процент комиссии');
 return;
 }
-if(bankFeePercent>0&&(!cashAccount||paid<=0)){
+if(bankFeePercent>0&&(!cashAccount||cashPaid<=0)){
 showSaveError('Для комиссии укажите фактическую оплату и кассовый счёт');
 return;
 }
-if(paid>0&&!advance&&!cashAccount){
+if(cashPaid>0&&!advance&&!cashAccount){
 showSaveError('Выберите кассовый счёт для фактической оплаты');
 return;
 }
@@ -2362,7 +2416,8 @@ expense&&val('opClientUnit')!==''?n(val('opClientUnit')):null,
 
 amount:amount,
 client_amount:expense?client:null,
-paid_amount:paid,
+paid_amount:cashPaid,
+...(parts.length||old?.expense_advance_parts?{expense_advance_parts:parts.length?parts:null}:{}),
 
 payment_method:val('opMethod'),
 cash_account_id:cashAccount||null,
@@ -2462,6 +2517,8 @@ el('opClientUnit').value=o.client_unit_price??'';
 el('opAmount').value=o.amount??0;
 el('opClient').value=o.client_amount??'';
 el('opPaid').value=o.paid_amount??0;
+el('opSplitAdvanceRows').replaceChildren();
+for(const part of o.expense_advance_parts??[])addExpenseAdvancePart(part.source_id,part.amount);
 el('op-card-fee').value=o.bank_fee_percent||'';
 el('op-exchange-mode').value=o.exchange_usd_amount!=null?'usd':'azn';
 el('op-usd').value=o.exchange_usd_amount??'';
@@ -3508,6 +3565,7 @@ data-entry-created="${esc(o.created_at??'')}" data-entered-date="${esc(operation
 data-cash="${o.cash_role==='advance_expense'?'advance':o.cash_account_id==null?'none':'id:'+esc(o.cash_account_id)}"
 data-documents="${!['bank_fee','exchange_fee'].includes(o.cash_role)&&docsFor(o.id).length?'yes':'no'}"
 data-amount="${n(o.amount)}" data-paid="${n(o.paid_amount)}"
+${o.cash_paid_amount==null?'':`data-split-cash="${n(o.cash_paid_amount)}" data-full-amount="${n(o.amount)}" data-full-paid="${n(o.paid_amount)}"`}
 data-project="${o.project_id==null?'none':'id:'+esc(o.project_id)}"
 data-category="${['bank_fee','exchange_fee'].includes(o.cash_role)?o.cash_role:o.category_id==null?'none':'id:'+esc(o.category_id)}"
 data-office="${projectName(o.project_id).trim().toLocaleLowerCase('ru')==='офис'}">
@@ -3648,6 +3706,14 @@ const matched=[];
 for(const row of rows){
 const date=row.dataset.entryDate;
 const {operationType,office,cashRole,cashMovement}=row.dataset;
+if(row.dataset.splitCash!==undefined){
+const cashOnly=type==='cash-movements';
+row.dataset.amount=cashOnly?row.dataset.splitCash:row.dataset.fullAmount;
+row.dataset.paid=cashOnly?row.dataset.splitCash:row.dataset.fullPaid;
+row.cells[7].textContent=money(row.dataset.amount);
+row.cells[8].textContent=money(row.dataset.paid);
+}
+
 const matchesType=type==='cash-movements'?cashMovement==='true':
 type==='advance'?cashRole==='advance':
 type==='office'||type==='non-office'
@@ -3989,7 +4055,8 @@ form.querySelector('[data-dollar-equivalent]').textContent='В счёт долг
 
 function companyCash(){
 const opening=sum(accounts,'opening_balance');
-const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id),...cashEntries.filter(o=>o.dollar_movement_id==null),...bankFeeOperations(),...exchangeFeeOperations(),...dollarExchangeOperations()]
+const rows=[...operations.filter(o=>o.cash_role!=='advance_expense'&&!o.purchase_batch_id)
+.map(o=>o.cash_paid_amount==null?o:{...o,paid_amount:o.cash_paid_amount}),...cashEntries.filter(o=>o.dollar_movement_id==null),...bankFeeOperations(),...exchangeFeeOperations(),...dollarExchangeOperations()]
 .filter(o=>['income','expense'].includes(o.operation_type)&&n(o.paid_amount)!==0);
 const {received,paid}=summary(rows);
 return {opening,received,paid,rows,total:round(opening+received-paid)};
@@ -3997,7 +4064,7 @@ return {opening,received,paid,rows,total:round(opening+received-paid)};
 
 function cashSourceBalance(source){
 return round(n(source.paid_amount)-sum(
-[...cashEntries,...operations].filter(o=>same(o.cash_source_id,source.id)),
+[...cashEntries,...operations,...splitAdvanceEntries].filter(o=>same(o.cash_source_id,source.id)),
 'paid_amount'));
 }
 
@@ -4547,7 +4614,7 @@ group.entries.push(entry);
 people.set(key,group);
 }
 const linkedBySource=new Map();
-for(const entry of [...operations,...cashEntries]){
+for(const entry of [...operations,...cashEntries,...splitAdvanceEntries]){
 if(entry.cash_source_id==null)continue;
 const key=String(entry.cash_source_id);
 const rows=linkedBySource.get(key)??[];
@@ -4629,7 +4696,7 @@ el('cash-history-empty').hidden=entries!==0;
 async function deleteCashEntry(button){
 const entry=cashEntries.find(o=>same(o.id,button.dataset.entryId)&&['advance','loan','deposit'].includes(o.cash_role));
 if(!entry)return;
-if([...operations,...cashEntries].some(o=>same(o.cash_source_id,entry.id))){
+if([...operations,...cashEntries,...splitAdvanceEntries].some(o=>same(o.cash_source_id,entry.id))){
 notify('У записи есть связанные операции. Удаление недоступно','error');
 return;
 }
@@ -6687,7 +6754,7 @@ return [
 function personMoneyStatement(from,to){
 const advances=new Map(cashEntries.filter(row=>row.cash_role==='advance')
 .map(row=>[String(row.id),row]));
-const linked=[...operations,...cashEntries].filter(row=>
+const linked=[...operations,...cashEntries,...splitAdvanceEntries].filter(row=>
 (row.cash_role==='advance_expense'||row.cash_role==='advance_return')&&
 advances.has(String(row.cash_source_id)));
 const cash=companyCash();
@@ -6790,7 +6857,7 @@ totals:['Итого','','','','','','',sum(rows,'amount'),sum(rows,'paid_amount'
 case 'advances':{
 const rows=cashEntries.filter(o=>o.cash_role==='advance'&&inPeriod(o.operation_date)).sort(byDate('operation_date'));
 const data=rows.map(o=>{
-const linked=[...operations,...cashEntries].filter(link=>
+const linked=[...operations,...cashEntries,...splitAdvanceEntries].filter(link=>
 same(link.cash_source_id,o.id)&&(!to||link.operation_date<=to));
 const spent=sum(linked.filter(link=>link.cash_role==='advance_expense'),'paid_amount');
 const returned=sum(linked.filter(link=>link.cash_role==='advance_return'),'paid_amount');
@@ -6833,14 +6900,14 @@ source.fee+=n(transfer.fee_amount);
 byAccount.get(toKey).received+=n(transfer.amount);
 }
 const accountTotals=[...byAccount].map(([id,{sent,received,fee}])=>
-[accountName(id),round(sent),round(received),round(fee),round(sent+fee)])
+[accountName(id),round(received),round(sent+fee),round(fee),round(received-sent-fee)])
 .sort((a,b)=>a[0].localeCompare(b[0],'ru'));
 return {
 title:'Переводы между кассами',
 transferAccountTotals:[
-['Кассовый счёт','Переведено из кассы, AZN','Получено в кассу, AZN','Комиссия, AZN','Всего списано, AZN'],
+['Кассовый счёт','Зачислено, AZN','Списано с комиссией, AZN','Из них комиссия, AZN','Изменение остатка, AZN'],
 ...accountTotals,
-['Итого',transferred,transferred,fees,debited]
+['Итого по всем кассам',transferred,debited,fees,round(transferred-debited)]
 ],
 headings:['Дата','Из кассы','В кассу','Способ оплаты','Комментарий','Переведено, AZN','Комиссия, AZN','Списано, AZN'],
 rows:rows.map(t=>reportRow([t.transfer_date,accountName(t.from_account_id),
@@ -7045,6 +7112,10 @@ delete workbook.Sheets[statement.title]['!autofilter'];
 }else{
 if(statement.transferAccountTotals){
 addExcelSheet(workbook,'Сводка по кассам',statement.transferAccountTotals);
+const cashSheet=workbook.Sheets['Сводка по кассам'];
+for(let row=2;row<=statement.transferAccountTotals.length;row++){
+for(const column of ['B','C','D','E'])cashSheet[column+row].z='#,##0.00;[Red]-#,##0.00;0.00';
+}
 }
 addExcelSheet(workbook,statement.title,[statement.headings,...statement.rows,statement.totals]);
 if(statement.summary)addExcelSheet(workbook,statement.summaryTitle||'Итоги периода',statement.summary);
